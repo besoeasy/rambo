@@ -275,7 +275,7 @@ impl RamboApp {
                 div().text_color(rgb(TEXT)).font_weight(gpui::FontWeight::BOLD).mt_2()
                     .child(format!("{}{}", proj.display(), badge)),
             );
-            for s in sessions.into_iter().take(8) {
+            for s in sessions.into_iter().take(100) {
                 let name = s
                     .file_name()
                     .unwrap_or_default()
@@ -283,21 +283,36 @@ impl RamboApp {
                     .into_owned();
                 let is_active = active_path.as_ref() == Some(&s);
                 let spath = s.clone();
+                let dpath = s.clone();
                 col = col.child(
                     div()
-                        .id(ElementId::from(SharedString::from(format!("sess-{name}"))))
-                        .cursor_pointer()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(rgb(if is_active { PANEL } else { PANEL2 }))
-                        .hover(|s| s.bg(rgb(HOVER)))
-                        .text_color(rgb(if is_active { ACCENT } else { TEXT }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.show_sessions = false;
-                            this.open_session(spath.clone(), cx);
-                        }))
-                        .child(format!("{}  {}", if is_active { "●" } else { "○" }, name)),
+                        .flex()
+                        .flex_row()
+                        .gap_1()
+                        .items_center()
+                        .child(
+                            div()
+                                .id(ElementId::from(SharedString::from(format!("sess-{name}"))))
+                                .cursor_pointer()
+                                .flex_1()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(if is_active { PANEL } else { PANEL2 }))
+                                .hover(|s| s.bg(rgb(HOVER)))
+                                .text_color(rgb(if is_active { ACCENT } else { TEXT }))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.show_sessions = false;
+                                    this.open_session(spath.clone(), cx);
+                                }))
+                                .child(format!("{}  {}", if is_active { "●" } else { "○" }, name)),
+                        )
+                        .child(
+                            btn(ElementId::from(SharedString::from(format!("sess-del-{name}"))), "×", PANEL2)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.delete_session(dpath.clone(), cx);
+                                })),
+                        ),
                 );
             }
         }

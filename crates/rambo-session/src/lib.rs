@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 pub const SESSION_VERSION: u32 = 3;
 
+/// Auto-clean: keep at most this many sessions per project.
+pub const SESSION_KEEP: usize = 100;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SessionHeader {
     #[serde(rename = "type")]
@@ -106,6 +109,10 @@ impl Session {
         s.header.id = id;
         s.path = Some(path);
         s.persist_header()?;
+        // Keep the project's session bucket tidy: newest SESSION_KEEP only.
+        if let Some(current) = s.path.clone() {
+            let _ = prune_sessions_in_dir(dir, SESSION_KEEP, Some(&current));
+        }
         Ok(s)
     }
 
@@ -337,6 +344,39 @@ pub fn list_projects(data_dir: &Path) -> Vec<(PathBuf, Vec<PathBuf>)> {
     out
 }
 
+/// Delete the oldest `*.jsonl` sessions in `dir` until at most `keep`
+/// remain. `active` (the current session) is never deleted. Session
+/// filenames start with a timestamp, so ascending name order is oldest
+/// first. Returns the number of removed files.
+pub fn prune_sessions_in_dir(dir: &Path, keep: usize, active: Option<&Path>) -> std::io::Result<usize> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Ok(0);
+    };
+    let mut files: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().map(|x| x == "jsonl").unwrap_or(false))
+        .collect();
+    if files.len() <= keep {
+        return Ok(0);
+    }
+    files.sort(); // oldest timestamp prefix first
+    let mut excess = files.len() - keep;
+    let mut removed = 0;
+    for p in files {
+        if excess == 0 {
+            break;
+        }
+        if Some(p.as_path()) == active {
+            continue;
+        }
+        if fs::remove_file(&p).is_ok() {
+            removed += 1;
+            excess -= 1;
+        }
+    }
+    Ok(removed)
+}
+
 pub fn list_sessions(data_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
     let dir = session_dir(data_dir, cwd);
     let Ok(rd) = fs::read_dir(dir) else {
@@ -418,6 +458,23 @@ mod tests {
         assert_eq!(loaded.context_messages().len(), 1);
         assert_eq!(loaded.leaf, s.leaf);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn prune_keeps_newest_and_active() {
+        let dir = std::env::temp_dir().join(format!("rambo-prune-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..105 {
+            let name = format!("20260101-0000{i:02}_x.jsonl");
+            fs::write(dir.join(&name), "{}\n").unwrap();
+        }
+        let active = dir.join("20260101-000000_x.jsonl"); // oldest, but active
+        let removed = prune_sessions_in_dir(&dir, 100, Some(&active)).unwrap();
+        assert_eq!(removed, 5);
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(left.len(), 100);
+        assert!(active.exists(), "active session must survive prune");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

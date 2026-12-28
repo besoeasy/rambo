@@ -224,6 +224,39 @@ impl RamboApp {
         cx.notify();
     }
 
+    /// Delete a session file. If it was the open session, fall back to the
+    /// newest remaining session of the project (creating one if empty).
+    pub(crate) fn delete_session(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let was_current = self.session.path.as_ref() == Some(&path);
+        if let Err(e) = std::fs::remove_file(&path) {
+            self.status = format!("Delete failed: {e}");
+            cx.notify();
+            return;
+        }
+        self.sessions = list_sessions(&self.host.paths.root, &self.project);
+        if was_current {
+            let root = self.host.paths.root.clone();
+            self.session = open_or_create_session(&self.project, &root);
+            self.sessions = list_sessions(&root, &self.project);
+            self.transcript = transcript_from_session(&self.session);
+            let (total, last) = crate::actions::usage_totals(&self.session);
+            self.usage_total = total;
+            self.last_input_tokens = last;
+            self.chat_scroll.scroll_to_bottom();
+        }
+        self.status = format!(
+            "Deleted session {}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        cx.notify();
+    }
+
+    pub(crate) fn delete_current_session(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.session.path.clone() {
+            self.delete_session(p, cx);
+        }
+    }
+
     pub(crate) fn open_session(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         match Session::open(&path) {
             Ok(s) => {
@@ -275,6 +308,12 @@ impl RamboApp {
         self.host.invalidate_system_prompt();
         let root = self.host.paths.root.clone();
         self.session = open_or_create_session(&project, &root);
+        let bucket = session_dir(&root, &project);
+        let _ = rambo_session::prune_sessions_in_dir(
+            &bucket,
+            rambo_session::SESSION_KEEP,
+            self.session.path.as_deref(),
+        );
         self.sessions = list_sessions(&root, &project);
         self.transcript = transcript_from_session(&self.session);
         self.chat_scroll.scroll_to_bottom();

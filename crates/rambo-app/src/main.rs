@@ -16,7 +16,7 @@ use rambo_agent::{Agent, AgentEvent, Tool};
 use rambo_ai::{OpenAiProvider, Provider, Usage};
 use rambo_host::{Host, Paths, default_project, ensure_project, snapshots::SnapshotStore};
 use project::open_or_create_session;
-use rambo_session::{Session, list_sessions};
+use rambo_session::{Session, list_sessions, session_dir};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -137,6 +137,8 @@ pub struct RamboApp {
     pub snapshot_count: usize,
     pub steer_tx: Option<mpsc::UnboundedSender<String>>,
     pub follow_tx: Option<mpsc::UnboundedSender<String>>,
+    /// Handle of the running agent task so the Stop button can abort it.
+    pub run_handle: Option<tokio::task::JoinHandle<()>>,
     pub send_mode: SendMode,
     pub show_prompt: bool,
     pub usage_total: Usage,
@@ -184,6 +186,13 @@ impl RamboApp {
 
         // Session always lives under this project (see project.rs).
         let session = open_or_create_session(&project, &host.paths.root);
+        // Auto-clean old sessions on launch too (bucket kept <= SESSION_KEEP).
+        let bucket = session_dir(&host.paths.root, &project);
+        let _ = rambo_session::prune_sessions_in_dir(
+            &bucket,
+            rambo_session::SESSION_KEEP,
+            session.path.as_deref(),
+        );
         let sessions = list_sessions(&host.paths.root, &project);
         let transcript = transcript_from_session(&session);
         let (usage_total, last_input_tokens) = actions::usage_totals(&session);
@@ -274,6 +283,7 @@ impl RamboApp {
             snapshot_count,
             steer_tx: None,
             follow_tx: None,
+            run_handle: None,
             send_mode: SendMode::Steer,
             show_prompt: false,
             usage_total,
@@ -421,12 +431,13 @@ impl RamboApp {
         self.follow_tx = Some(follow_tx);
 
         let verify_project = self.project.clone();
-        rt().spawn(async move {
+        let handle = rt().spawn(async move {
             let mut agent = Agent::new(provider, model, prompt).with_tools(tools);
             agent.messages = seed;
             agent.verify = Some(Arc::new(rambo_host::verify::ProjectVerify::new(verify_project)));
             let _ = agent.run_with_steering_and_followup(&text, &ctx, Some(&tx), Some(steer_rx), Some(follow_rx)).await;
         });
+        self.run_handle = Some(handle);
 
         cx.spawn(async move |this, cx| {
             while let Some(ev) = rx.recv().await {
@@ -437,6 +448,47 @@ impl RamboApp {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Stop the running agent: abort its task, settle the transcript
+    /// (partial reply persisted, spinner/tool rows closed), clear queues.
+    pub fn stop_run(&mut self, cx: &mut Context<Self>) {
+        if !self.running {
+            return;
+        }
+        if let Some(h) = self.run_handle.take() {
+            h.abort();
+        }
+        self.running = false;
+        self.steer_tx = None;
+        self.follow_tx = None;
+        self.current_prompt = None;
+        self.finish_thinking();
+        let mut partial: Option<String> = None;
+        for item in self.transcript.iter_mut() {
+            match item {
+                Item::Assistant { text, streaming } => {
+                    if *streaming {
+                        *streaming = false;
+                        if !text.trim().is_empty() {
+                            partial = Some(text.clone());
+                        }
+                    }
+                }
+                Item::Tool { running, .. } => *running = false,
+                _ => {}
+            }
+        }
+        // Persist the in-flight assistant text (the normal Message event
+        // only arrives at turn end, which the abort skipped).
+        if let Some(text) = partial {
+            let _ = self.session.append_message(rambo_ai::Message::Assistant {
+                content: text,
+                tool_calls: vec![],
+            });
+        }
+        self.status = "Stopped".into();
         cx.notify();
     }
 
@@ -569,6 +621,7 @@ impl RamboApp {
                 self.running = false;
                 self.steer_tx = None;
                 self.follow_tx = None;
+                self.run_handle = None;
                 self.current_prompt = None;
                 if self.edited {
                     self.transcript.push(Item::Info(
@@ -587,6 +640,9 @@ impl RamboApp {
                 self.finish_thinking();
                 self.transcript.push(Item::Info(format!("Error: {e}")));
                 self.running = false;
+                self.steer_tx = None;
+                self.follow_tx = None;
+                self.run_handle = None;
                 self.status = "Error".into();
             }
         }

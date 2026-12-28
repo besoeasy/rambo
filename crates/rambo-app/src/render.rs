@@ -213,6 +213,10 @@ impl RamboApp {
                 btn("new-session-top", "+ New", PANEL2)
                     .on_click(cx.listener(|this, _, _, cx| this.new_session(cx))),
             )
+            .child(
+                btn("delete-session-top", "Delete", PANEL2)
+                    .on_click(cx.listener(|this, _, _, cx| this.delete_current_session(cx))),
+            )
             .child(div().flex_1())
             .child(
                 btn("toggle-review", if self.review_open { "Hide review" } else { "Review" }, PANEL2)
@@ -229,7 +233,7 @@ impl RamboApp {
         for o in self.render_overlays(cx) {
             col = col.child(o);
         }
-        let pills = div()
+        let mut pills = div()
             .flex()
             .flex_row()
             .gap_1()
@@ -267,7 +271,13 @@ impl RamboApp {
                     "ctx {} · Σ{} in / {} out",
                     self.last_input_tokens, self.usage_total.input_tokens, self.usage_total.output_tokens
                 ),
-            ))
+            ));
+        if self.running {
+            pills = pills.child(
+                btn("stop-run", "Stop", PANEL2).on_click(cx.listener(|this, _, _, cx| this.stop_run(cx))),
+            );
+        }
+        let pills = pills
             .child(div().flex_1())
             .child(div().text_color(rgb(MUTED)).text_xs().child(self.status.clone()));
         col.child(
