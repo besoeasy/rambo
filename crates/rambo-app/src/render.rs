@@ -225,7 +225,7 @@ impl RamboApp {
                         cx.notify();
                     })),
             );
-        let mut col = div().flex().flex_col().flex_1().h_full().gap_2().p_2();
+        let mut col = div().flex().flex_col().flex_1().h_full().gap_2().p_3();
         col = col.child(header);
         if self.show_sessions {
             col = col.child(self.render_session_picker(cx));

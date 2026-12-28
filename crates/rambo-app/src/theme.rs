@@ -2,18 +2,34 @@ use crate::icons::icon;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, FontWeight, InteractiveElement, SharedString, Stateful, div, px, rgb};
 
-pub(crate) const BG: u32 = 0x111318;
-pub(crate) const PANEL: u32 = 0x171a21;
-pub(crate) const PANEL2: u32 = 0x1d212b;
-pub(crate) const BORDER: u32 = 0x2a2f3a;
-pub(crate) const TEXT: u32 = 0xc8d0dc;
-pub(crate) const MUTED: u32 = 0x7a8494;
+// Surfaces, darkest to lightest: DARK (wells/inputs, code) < BG (page)
+// < PANEL (chrome) < PANEL2 (rows) < HOVER (hover/selected).
+pub(crate) const DARK: u32 = 0x0b0e13;
+pub(crate) const BG: u32 = 0x0f1218;
+pub(crate) const PANEL: u32 = 0x151921;
+pub(crate) const PANEL2: u32 = 0x1b202a;
+pub(crate) const HOVER: u32 = 0x242b37;
+pub(crate) const BORDER: u32 = 0x2b3240;
+pub(crate) const BORDER_HI: u32 = 0x3a4354;
+pub(crate) const TEXT: u32 = 0xd6dbe5;
+pub(crate) const MUTED: u32 = 0x8a93a5;
 pub(crate) const ACCENT: u32 = 0x7aa2f7;
+pub(crate) const ACCENT_HI: u32 = 0x9ab9fa;
 pub(crate) const GREEN: u32 = 0x9ece6a;
 pub(crate) const YELLOW: u32 = 0xe0af68;
 pub(crate) const RED: u32 = 0xf7768e;
-pub(crate) const DARK: u32 = 0x0d1015;
-pub(crate) const HOVER: u32 = 0x262d3b;
+
+/// Spacing scale (px): use for page padding / gaps instead of ad-hoc
+/// values — 4 (XS, icon-label), 8 (SM, rows), 12 (MD, page padding),
+/// 16 (LG, section spacing).
+#[allow(dead_code)]
+pub(crate) const SP_XS: f32 = 4.;
+#[allow(dead_code)]
+pub(crate) const SP_SM: f32 = 8.;
+#[allow(dead_code)]
+pub(crate) const SP_MD: f32 = 12.;
+#[allow(dead_code)]
+pub(crate) const SP_LG: f32 = 16.;
 
 /// Neutral ghost button; the accent colour is reserved for primary
 /// actions (passed as `bg == ACCENT`).
@@ -26,7 +42,7 @@ pub(crate) fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, bg: 
         .rounded_md()
         .cursor_pointer()
         .bg(rgb(if primary { ACCENT } else { PANEL2 }))
-        .hover(|s| s.bg(rgb(if primary { 0x94b4f9 } else { HOVER })))
+        .hover(|s| s.bg(rgb(if primary { ACCENT_HI } else { HOVER })))
         .text_color(rgb(if primary { DARK } else { TEXT }))
         .border_1()
         .border_color(rgb(if primary { ACCENT } else { BORDER }))
@@ -97,7 +113,7 @@ pub(crate) fn pill(id: &'static str, text: String) -> Stateful<Div> {
         .bg(rgb(DARK))
         .border_1()
         .border_color(rgb(BORDER))
-        .hover(|s| s.bg(rgb(PANEL2)).border_color(rgb(0x3a4356)))
+        .hover(|s| s.bg(rgb(PANEL2)).border_color(rgb(BORDER_HI)))
         .child(text)
 }
 

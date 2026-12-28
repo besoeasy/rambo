@@ -39,7 +39,7 @@ impl RamboApp {
                     ),
             );
         }
-        let mut root = div().flex().flex_col().gap_2().p_2().w(px(280.)).h_full().border_r_1().border_color(rgb(BORDER))
+        let mut root = div().flex().flex_col().gap_2().p_3().w(px(280.)).h_full().border_r_1().border_color(rgb(BORDER))
             .child(div().flex().flex_row().gap_2().items_center()
                 .child(page_title("Files"))
                 .child(div().text_color(rgb(MUTED)).child(format!("{} in {}", self.files.len(), self.project.display())))
@@ -93,7 +93,7 @@ impl RamboApp {
             Some((d, n)) => (format!("{d}/"), n.to_string()),
             None => (String::new(), rel_path.clone()),
         };
-        div().flex().flex_col().gap_2().p_2().flex_1().h_full()
+        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
                 .child(page_title("Editor"))
                 .child(
@@ -187,7 +187,7 @@ impl RamboApp {
                 }
             }
         }
-        div().flex().flex_col().gap_2().p_2().flex_1().h_full()
+        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
                 .child(page_title("Terminal"))
                 .child(div().text_color(rgb(MUTED)).child(shell))

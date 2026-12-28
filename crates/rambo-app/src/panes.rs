@@ -38,7 +38,8 @@ impl RamboApp {
             .flex_row()
             .gap_1()
             .items_center()
-            .p_2()
+            .px_3()
+            .py_2()
             .border_b_1()
             .border_color(rgb(BORDER))
             .child(
@@ -86,7 +87,7 @@ impl RamboApp {
     fn render_review_files(&mut self, cx: &mut Context<Self>) -> Div {
         let files = changed_files(&self.project);
         let diff_files = files.clone();
-        let mut col = div().flex().flex_col().gap_2().p_2().flex_1().h_full();
+        let mut col = div().flex().flex_col().gap_2().p_3().flex_1().h_full();
         col = col.child(
             div().flex().flex_row().gap_2().items_center()
                 .child(page_title("Changes"))
@@ -184,10 +185,10 @@ impl RamboApp {
     }
 
     fn render_review_terminal(&mut self, cx: &mut Context<Self>) -> Div {
-        div().flex().flex_col().gap_2().p_2().flex_1().h_full()
+        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
             .child(
                 div().flex().flex_row().gap_2().items_center()
-                    .child(label("TERMINAL", ACCENT))
+                    .child(page_title("Terminal"))
                     .child(div().flex_1())
                     .child(btn("rev-open-terminal", "Open page", ACCENT).on_click(cx.listener(|this, _, _, cx| {
                         this.page = Page::Terminal;
@@ -212,13 +213,13 @@ impl RamboApp {
                 Item::Thinking { text, done } => Some((text.clone(), *done)),
                 _ => None,
             });
-        let mut col = div().flex().flex_col().gap_2().p_2().flex_1().h_full();
+        let mut col = div().flex().flex_col().gap_2().p_3().flex_1().h_full();
         match selected {
             Some((text, done)) => {
                 col = col
                     .child(
                         div().flex().flex_row().gap_2().items_center()
-                            .child(label("THINKING", ACCENT))
+                            .child(page_title("Thinking"))
                             .child(div().text_xs().text_color(rgb(MUTED)).child(if done { "complete" } else { "streaming…" })),
                     )
                     .child(
@@ -320,7 +321,7 @@ impl RamboApp {
             .flex()
             .flex_col()
             .gap_1()
-            .p_2()
+            .p_3()
             .rounded_md()
             .bg(rgb(PANEL))
             .border_1()
