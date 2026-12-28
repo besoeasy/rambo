@@ -1,5 +1,6 @@
 mod actions;
 mod gates;
+mod highlight;
 mod icons;
 mod panes;
 mod project;
@@ -201,6 +202,15 @@ impl RamboApp {
         let model_input = host.settings.model.clone();
         let base_input = host.settings.base_url.clone();
         let project_cursor = project.to_string_lossy().len();
+        let page = match std::env::var("RAMBO_START_PAGE").ok().as_deref() {
+            Some("files") => Page::Files,
+            Some("terminal") => Page::Terminal,
+            Some("changes") => Page::Changes,
+            Some("system") => Page::System,
+            Some("tools") => Page::Tools,
+            Some("settings") => Page::Settings,
+            _ => Page::Chat,
+        };
         let model_cursor = model_input.len();
         let base_cursor = base_input.len();
         let key_cursor = key_input.len();
@@ -236,7 +246,7 @@ impl RamboApp {
             new_file_cursor: 0,
             new_file_focus,
             files,
-            page: Page::Chat,
+            page,
             review_open: true,
             review_tab: ReviewTab::Review,
             thinking_selected: None,
@@ -263,6 +273,11 @@ impl RamboApp {
             last_input_tokens,
         };
         window.focus(&app.chat_focus, cx);
+        if let Ok(rel) = std::env::var("RAMBO_OPEN_FILE") {
+            if !rel.trim().is_empty() {
+                app.open_file(rel.trim(), cx);
+            }
+        }
 
         // Permission prompt watcher.
         cx.spawn(async move |this, cx| {

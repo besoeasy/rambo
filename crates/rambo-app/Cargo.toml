@@ -9,6 +9,7 @@ name = "rambo"
 path = "src/main.rs"
 
 [dependencies]
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 # Wayland only (decision #6 amended 2026-12-28): no X11 backend, so the
 # binary does not link -lxkbcommon-x11/libxcb display stack at all.
 gpui = { version = "0.3.0", features = ["wayland"] }

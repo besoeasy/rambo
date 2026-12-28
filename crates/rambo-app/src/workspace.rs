@@ -81,7 +81,49 @@ impl RamboApp {
                     .child(if self.editor_path.is_none() && self.editor_content.is_empty() {
                         lines("No file open\nPick a file on the left, or use New file to create one.", 10)
                     } else {
-                        lines(&cursor_text(&self.editor_content, self.editor_cursor), 600)
+                        let mut col = div().flex().flex_col();
+                        let hl_lines = crate::highlight::highlight_lines(
+                            &self.editor_content,
+                            self.editor_path.as_deref(),
+                            600,
+                            self.editor_cursor,
+                        );
+                        for (i, hl) in hl_lines.into_iter().enumerate() {
+                            let ranges: Vec<_> = hl
+                                .ranges
+                                .into_iter()
+                                .map(|(r, s)| {
+                                    (
+                                        r,
+                                        gpui::HighlightStyle {
+                                            color: Some(rgb(s.color).into()),
+                                            font_style: if s.italic { Some(gpui::FontStyle::Italic) } else { None },
+                                            font_weight: if s.bold { Some(gpui::FontWeight::BOLD) } else { None },
+                                            ..Default::default()
+                                        },
+                                    )
+                                })
+                                .collect();
+                            let mut style = gpui::TextStyle::default();
+                            style.font_family = "monospace".into();
+                            style.color = rgb(TEXT).into();
+                            style.font_size = px(13.).into();
+                            style.white_space = gpui::WhiteSpace::Nowrap;
+                            col = col.child(
+                                div().flex().flex_row()
+                                    .child(
+                                        div().w(px(44.)).pr_2().text_right()
+                                            .text_color(rgb(MUTED))
+                                            .child(format!("{}", i + 1)),
+                                    )
+                                    .child(
+                                        div().flex_1().child(
+                                            gpui::StyledText::new(hl.text).with_default_highlights(&style, ranges),
+                                        ),
+                                    ),
+                            );
+                        }
+                        col
                     }),
             )
     }
