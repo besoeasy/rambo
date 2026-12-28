@@ -28,7 +28,7 @@ APPDIR="$DIST/AppDir-$ARCH"
 CACHE="$ROOT/packaging/.cache"
 
 echo "== Rambo AppImage build: $ARCH v$VERSION"
-# 1. Binary (x86_64 release; cross builds set CARGO_TARGET_*_LINKER in CI)
+# 1. Binary (x86_64 release; cross builds set CARGO_TARGET_*_LINKER)
 if [ "$ARCH" = "x86_64" ] || [ -z "${CARGO_BUILD_TARGET:-}" ]; then
   cargo build --release -p rambo-app
   BIN="target/release/rambo"

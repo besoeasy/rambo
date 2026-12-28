@@ -140,7 +140,7 @@ Linux-only; desktop integration is left to AppImageLauncher/Gear Lever
 | 3 | Audience | Power users (devs, sysadmins, homelab, technical creators) — *not* general consumers |
 | 4 | Form factor | **GUI only**, no chat CLI product (internal print/JSON/RPC retained for subagents/tests) |
 | 5 | GUI stack | **GPUI** (gpui.rs, Zed's Rust GPU UI framework) — pure Rust, no webview |
-| 6 | OS | **Linux only, Wayland only** (amended 2026-12-28: X11 backend dropped — no `-lxkbcommon-x11`/libxcb link deps, smaller binary/AppImage, one session test matrix; X11-only sessions unsupported. CI smoke uses headless cage/wlroots, which provides `wl_seat`) |
+| 6 | OS | **Linux only, Wayland only** (amended 2026-12-28: X11 backend dropped — no `-lxkbcommon-x11`/libxcb link deps, smaller binary/AppImage, one session test matrix; X11-only sessions unsupported. Smoke test uses headless cage/wlroots, which provides `wl_seat`) |
 | 7 | Distribution | **AppImage only**, static/native Rust binary (GPUI), AppDir built with appimagetool (see §12) |
 | 8 | Architectures | **x86_64 + aarch64, both in v1** |
 | 9 | Desktop integration | Left to AppImageLauncher/Gear Lever; `.desktop`+icon ship in AppDir |
@@ -542,7 +542,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
   Static/dynamic deps resolved with linuxdeploy or a curated exclude list
   (no display-stack over-bundling); smoke test on Arch/Fedora/Ubuntu.
 - **Build env:** Ubuntu 22.04 containers (glibc 2.35 baseline) per arch;
-  native x86_64 + aarch64 CI runners. `scripts/build-appimage.sh` is
+  native x86_64 + aarch64 hosts (releases built locally — no GitHub Actions). `packaging/build-appimage.sh` is
   reproducible: cargo release → stage AppDir (binary + tools + python + desktop/icon/licenses) → appimagetool.
 - **AppDir:** `usr/bin/rambo`, `usr/lib/rambo/{bin,python}`,
   `usr/share/applications/rambo.desktop`, hicolor icon (SVG + 256px PNG),
@@ -585,7 +585,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 | Risk | Mitigation |
 |---|---|
 | Scope (GUI + core + 30 tools + plugins) | Phased plan; Phase 1 ships a usable agent; toolbox grows via `tools.lock` |
-| GPUI binary links host graphics stack (Wayland/Vulkan) | exclude display-stack libs from AppDir; test matrix Arch/Fedora/Ubuntu × Wayland (CI smoke: headless cage, `WLR_BACKENDS=headless`) |
+| GPUI binary links host graphics stack (Wayland/Vulkan) | exclude display-stack libs from AppDir; test matrix Arch/Fedora/Ubuntu × Wayland (smoke: headless cage, `WLR_BACKENDS=headless`) |
 | AppImage size | 12 curated tools (~150 MB); zsync deltas |
 | aarch64 tool availability (aria2/curl…) | Source builds in arm64 containers; per-tool sha256 gate in `tools.lock` |
 | GPL/AGPL bundled tools (pandoc, Ghostscript) | License notices in AppDir + GUI; ffmpeg LGPL build chosen |
@@ -608,5 +608,5 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 ## 17. Open questions (decide at Phase-1 start)
 
 1. GPUI terminal widget: build on `alacritty_terminal` or a gpui terminal crate.
-2. aarch64 CI: native arm64 runners vs container/QEMU builds for source-built tools.
+2. aarch64 builds: native arm64 host vs container/QEMU for source-built tools (releases built locally by hand).
 3. AppImage signing (GPG) timeline; model catalog defaults in GUI picker.

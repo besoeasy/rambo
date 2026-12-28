@@ -97,7 +97,7 @@ asks; unknown executes ask. Last matching rule wins.
 
 ```bash
 packaging/build-appimage.sh                  # x86_64 -> dist/Rambo-<ver>-x86_64.AppImage
-packaging/build-appimage.sh --arch aarch64   # on an arm64 host / CI
+packaging/build-appimage.sh --arch aarch64   # on an arm64 host
 ```
 
 The script builds release, stages the AppDir (binary, bundled 12 tools +
