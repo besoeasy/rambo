@@ -504,16 +504,6 @@ impl RamboApp {
         row
     }
 
-    /// Files page: tree list left, editor right (one page, no tab jump).
-    fn render_files_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_row()
-            .flex_1()
-            .h_full()
-            .child(self.render_files(window, cx))
-            .child(self.render_editor(window, cx))
-    }
 }
 impl Render for RamboApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

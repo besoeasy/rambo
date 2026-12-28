@@ -369,6 +369,7 @@ impl RamboApp {
         self.editor_path = None;
         self.editor_dirty = false;
         self.expanded_tools.clear();
+        self.collapsed_dirs.clear();
         self.status = format!("Opened project {}", project.display());
         cx.notify();
         true

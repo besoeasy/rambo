@@ -1,4 +1,5 @@
 mod actions;
+mod files;
 mod gates;
 mod highlight;
 mod icons;
@@ -124,6 +125,7 @@ pub struct RamboApp {
     pub show_sessions: bool,
     /// Expanded tool-call card ids in the transcript.
     pub expanded_tools: HashSet<String>,
+    pub collapsed_dirs: HashSet<String>,
     pub terminal: Option<PtySession>,
     pub vt_rows: Vec<VtRow>,
     pub term_size: Option<(usize, usize)>,
@@ -289,6 +291,7 @@ impl RamboApp {
             thinking_selected: None,
             show_sessions: false,
             expanded_tools: HashSet::new(),
+            collapsed_dirs: HashSet::new(),
             terminal,
             vt_rows: Vec::new(),
             term_size: None,
