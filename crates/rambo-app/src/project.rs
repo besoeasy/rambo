@@ -283,6 +283,35 @@ impl RamboApp {
         cx.notify();
     }
 
+    /// Rebuild permission/install/question wrappers after host.tools change.
+    pub(crate) fn rebuild_tools(&mut self) {
+        let rules = std::sync::Arc::new(std::sync::Mutex::new(self.host.settings.permissions.clone()));
+        self.rules = rules.clone();
+        let perm_tx = self.perm_tx.clone();
+        let inst_tx = self.inst_tx.clone();
+        let question_tx = self.question_tx.clone();
+        self.tools = crate::build_tools(&self.host, rules, perm_tx, inst_tx, question_tx);
+    }
+
+    /// Mark the project trusted, persist it, and load project resources
+    /// (.rambo/plugins, .rambo/mcp.json, project skills) by reloading Host.
+    pub(crate) fn trust_project(&mut self, cx: &mut Context<Self>) {
+        let project = self.project.clone();
+        let paths = self.host.paths.clone();
+        if let Err(e) = self.host.trust.set(&project, true, &paths) {
+            self.status = format!("Trust save failed: {e}");
+            cx.notify();
+            return;
+        }
+        let loaded = crate::rt().block_on(rambo_host::Host::load(paths, &project, true));
+        self.host = loaded;
+        self.trust_banner_dismissed = true;
+        self.rebuild_tools();
+        self.host.invalidate_system_prompt();
+        self.status = format!("Project trusted — loaded project skills/plugins/MCP for {}", project.display());
+        cx.notify();
+    }
+
     /// Switch all project-scoped state to `project` (created if missing)
     /// and open its newest (or a fresh) session under it.
     pub(crate) fn load_project(&mut self, project: PathBuf, cx: &mut Context<Self>) -> bool {
@@ -297,14 +326,17 @@ impl RamboApp {
         self.project_input = project.to_string_lossy().into_owned();
         self.project_cursor = self.project_input.len();
         self.project = project.clone();
-        self.host.ctx.cwd = project.clone();
-        self.host.ctx.workspace = project.clone();
-        self.host.rescan_inventory();
-        self.host.skills = rambo_host::skills::load_skills(
-            &self.host.paths.root,
+        // Reload the whole host for the new project: cwd, inventory,
+        // skills, and (when trusted) project plugins + MCP servers.
+        let trusted = self.host.trust.is_trusted(&project);
+        let loaded = crate::rt().block_on(rambo_host::Host::load(
+            self.host.paths.clone(),
             &project,
-            self.host.trust.is_trusted(&project),
-        );
+            trusted,
+        ));
+        self.host = loaded;
+        self.trust_banner_dismissed = false;
+        self.rebuild_tools();
         self.host.invalidate_system_prompt();
         let root = self.host.paths.root.clone();
         self.session = open_or_create_session(&project, &root);

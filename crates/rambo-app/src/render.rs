@@ -134,14 +134,17 @@ impl RamboApp {
         if let Some(p) = self.pending_permissions.front() {
             let title = format!("Permission: {}  {}", p.tool, truncate(&p.args.to_string(), 220));
             out.push(
-                div().flex().flex_col().gap_2().p_2().rounded_md().bg(rgb(0x2a2418))
+                div().flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(0x2a2418))
                     .border_1().border_color(rgb(YELLOW))
                     .child(label("PERMISSION REQUIRED", YELLOW))
                     .child(title)
                     .child(
                         div().flex().flex_row().gap_2()
-                            .child(btn("perm-allow", "Allow", GREEN).on_click(cx.listener(|this, _, _, cx| {
+                            .child(btn("perm-allow", "Allow once", GREEN).on_click(cx.listener(|this, _, _, cx| {
                                 this.answer_permission(Decision::Allow, cx)
+                            })))
+                            .child(btn("perm-always", "Allow always", ACCENT).on_click(cx.listener(|this, _, _, cx| {
+                                this.answer_permission_always(cx)
                             })))
                             .child(btn("perm-deny", "Deny", RED).on_click(cx.listener(|this, _, _, cx| {
                                 this.answer_permission(Decision::Deny, cx)
@@ -149,11 +152,71 @@ impl RamboApp {
                     ),
             );
         }
+        if let Some(q) = self.question_queue.front() {
+            let question = q.question.clone();
+            let options = q.options.clone();
+            let mut card = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded_md()
+                .bg(rgb(0x16202a))
+                .border_1()
+                .border_color(rgb(ACCENT))
+                .child(label("QUESTION", ACCENT))
+                .child(question);
+            if !options.is_empty() {
+                let mut opts = div().flex().flex_row().flex_wrap().gap_2();
+                for opt in options {
+                    let answer = opt.clone();
+                    opts = opts.child(btn(
+                        ElementId::from(SharedString::from(format!("q-opt-{opt}"))),
+                        opt,
+                        PANEL2,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.answer_question(Some(answer.clone()), cx);
+                    })));
+                }
+                card = card.child(opts);
+            }
+            card = card
+                .child(
+                    div().flex().flex_row().gap_2().items_center()
+                        .child(
+                            div().id("question-input")
+                                .track_focus(&self.question_focus)
+                                .on_key_down(cx.listener(Self::on_question_key))
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.question_focus, cx);
+                                }))
+                                .flex_1().px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                                .child(if self.question_input.is_empty() {
+                                    div().text_color(rgb(MUTED)).child("Type an answer, then Enter…")
+                                } else {
+                                    div().child(cursor_text(&self.question_input, self.question_cursor))
+                                }),
+                        )
+                        .child(btn("q-answer", "Answer", ACCENT).on_click(cx.listener(|this, _, _, cx| {
+                            let text = this.question_input.trim().to_string();
+                            if text.is_empty() {
+                                this.answer_question(None, cx);
+                            } else {
+                                this.answer_question(Some(text), cx);
+                            }
+                        })))
+                        .child(btn("q-dismiss", "Dismiss", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                            this.answer_question(None, cx);
+                        }))),
+                );
+            out.push(card);
+        }
         if let Some(p) = self.install_queue.front() {
             let tool = p.request.tool.clone();
             let cmd = p.request.command.clone();
             out.push(
-                div().flex().flex_col().gap_2().p_2().rounded_md().bg(rgb(0x16242a))
+                div().flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(0x16242a))
                     .border_1().border_color(rgb(ACCENT))
                     .child(label("TOOL INSTALL NEEDED", ACCENT))
                     .child(format!("Rambo paused: run this one-liner for {tool}, then click Done, rescan:"))
@@ -228,6 +291,22 @@ impl RamboApp {
             );
         let mut col = div().flex().flex_col().flex_1().h_full().gap_2().p_3();
         col = col.child(header);
+        if !self.trust_banner_dismissed && !self.host.trust.is_trusted(&self.project) {
+            col = col.child(
+                div().flex().flex_row().gap_2().items_center().p_2().rounded_md()
+                    .bg(rgb(0x1a2230)).border_1().border_color(rgb(ACCENT))
+                    .child(div().flex_1().text_xs().child(
+                        "Project not trusted yet — trust it to load .rambo/plugins, .rambo/mcp.json and project skills (.agents/skills).",
+                    ))
+                    .child(btn("trust-project", "Trust project", ACCENT).on_click(cx.listener(|this, _, _, cx| {
+                        this.trust_project(cx);
+                    })))
+                    .child(btn("trust-dismiss", "Later", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                        this.trust_banner_dismissed = true;
+                        cx.notify();
+                    }))),
+            );
+        }
         if self.show_sessions {
             col = col.child(self.render_session_picker(cx));
         }

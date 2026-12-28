@@ -11,13 +11,14 @@ mod terminal;
 mod theme;
 mod workspace;
 
-use gates::{InstallGateTool, InstallPrompt, PermissionPrompt, PermissionTool};
+use gates::{InstallGateTool, InstallPrompt, PermissionPrompt, PermissionTool, QuestionPrompt, QuestionTool};
 use gpui::{App, AppContext, Bounds, Context, FocusHandle, KeyBinding, Window, WindowBounds, WindowOptions, px, size};
 use palette::{CloseOverlay, OpenFilesPalette, OpenPalette, SwitchChanges, SwitchChat, SwitchFiles, SwitchSettings, SwitchSystem, SwitchTerminal, SwitchTools};
 use gpui_platform::application;
 use rambo_agent::{Agent, AgentEvent, Tool};
 use rambo_ai::{OpenAiProvider, Provider, Usage};
-use rambo_host::{Host, Paths, default_project, ensure_project, snapshots::SnapshotStore};
+use rambo_host::permissions::PermissionRule;
+use rambo_host::{Host, Paths, TrustStore, default_project, ensure_project, snapshots::SnapshotStore};
 use project::open_or_create_session;
 use rambo_session::{Session, list_sessions, session_dir};
 use std::collections::{HashSet, VecDeque};
@@ -161,6 +162,15 @@ pub struct RamboApp {
     pub model_picker_cursor: usize,
     pub model_sel: usize,
     pub model_picker_focus: FocusHandle,
+    pub rules: Arc<Mutex<Vec<PermissionRule>>>,
+    pub perm_tx: mpsc::UnboundedSender<PermissionPrompt>,
+    pub inst_tx: mpsc::UnboundedSender<InstallPrompt>,
+    pub question_tx: mpsc::UnboundedSender<QuestionPrompt>,
+    pub question_queue: VecDeque<QuestionPrompt>,
+    pub question_input: String,
+    pub question_cursor: usize,
+    pub question_focus: FocusHandle,
+    pub trust_banner_dismissed: bool,
     pub usage_total: Usage,
     /// Prompt tokens of the most recent model request (context size),
     /// as opposed to usage_total which sums billed tokens over all turns.
@@ -183,28 +193,19 @@ impl RamboApp {
         let new_file_focus = cx.focus_handle();
         let palette_focus = cx.focus_handle();
         let model_picker_focus = cx.focus_handle();
+        let question_focus = cx.focus_handle();
 
-        let rules = host.settings.permissions.clone();
+        let rules = Arc::new(Mutex::new(host.settings.permissions.clone()));
         let (perm_tx, mut perm_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
         let (inst_tx, mut inst_rx) = mpsc::unbounded_channel::<InstallPrompt>();
-        let tools: Vec<Arc<dyn Tool>> = host
-            .tools
-            .iter()
-            .map(|t| {
-                if t.def().name == "install_tool" {
-                    Arc::new(InstallGateTool {
-                        inner: t.clone(),
-                        tx: inst_tx.clone(),
-                    }) as Arc<dyn Tool>
-                } else {
-                    Arc::new(PermissionTool {
-                        inner: t.clone(),
-                        rules: rules.clone(),
-                        tx: perm_tx.clone(),
-                    }) as Arc<dyn Tool>
-                }
-            })
-            .collect();
+        let (question_tx, mut question_rx) = mpsc::unbounded_channel::<QuestionPrompt>();
+        let tools: Vec<Arc<dyn Tool>> = build_tools(
+            &host,
+            rules.clone(),
+            perm_tx.clone(),
+            inst_tx.clone(),
+            question_tx.clone(),
+        );
 
         // Session always lives under this project (see project.rs).
         let session = open_or_create_session(&project, &host.paths.root);
@@ -324,6 +325,15 @@ impl RamboApp {
             model_picker_cursor: 0,
             model_sel: 0,
             model_picker_focus,
+            rules,
+            perm_tx,
+            inst_tx,
+            question_tx,
+            question_queue: VecDeque::new(),
+            question_input: String::new(),
+            question_cursor: 0,
+            question_focus,
+            trust_banner_dismissed: false,
             usage_total,
             last_input_tokens,
         };
@@ -369,6 +379,23 @@ impl RamboApp {
                 let _ = this.update(cx, |app, cx| {
                     app.install_queue.push_back(p);
                     app.status = "Waiting for you to run the install command…".into();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        // Question tool watcher: show dialog, focus its input.
+        cx.spawn(async move |this, cx| {
+            while let Some(p) = question_rx.recv().await {
+                let _ = this.update(cx, |app, cx| {
+                    app.question_queue.push_back(p);
+                    app.question_input.clear();
+                    app.question_cursor = 0;
+                    let fh = app.question_focus.clone();
+                    let win = app.window_handle;
+                    let _ = win.update(cx, |_view, window, app| {
+                        window.focus(&fh, app);
+                    });
                     cx.notify();
                 });
             }
@@ -691,6 +718,34 @@ impl RamboApp {
     }
 }
 
+/// Wrap host tools with permission/install gates and append the
+/// `question` dialog tool. Re-run when host tools change (trust/project).
+pub(crate) fn build_tools(
+    host: &Host,
+    rules: Arc<Mutex<Vec<PermissionRule>>>,
+    perm_tx: mpsc::UnboundedSender<PermissionPrompt>,
+    inst_tx: mpsc::UnboundedSender<InstallPrompt>,
+    question_tx: mpsc::UnboundedSender<QuestionPrompt>,
+) -> Vec<Arc<dyn Tool>> {
+    let mut out: Vec<Arc<dyn Tool>> = host
+        .tools
+        .iter()
+        .map(|t| {
+            if t.def().name == "install_tool" {
+                Arc::new(InstallGateTool { inner: t.clone(), tx: inst_tx.clone() }) as Arc<dyn Tool>
+            } else {
+                Arc::new(PermissionTool {
+                    inner: t.clone(),
+                    rules: rules.clone(),
+                    tx: perm_tx.clone(),
+                }) as Arc<dyn Tool>
+            }
+        })
+        .collect();
+    out.push(Arc::new(QuestionTool { tx: question_tx }));
+    out
+}
+
 fn main() {
     let project_arg = std::env::args().nth(1).filter(|a| !a.starts_with('-'));
     let paths = Paths::default();
@@ -708,7 +763,10 @@ fn main() {
         let _ = std::fs::create_dir_all(&project);
         project
     });
-    let host = rt().block_on(Host::load(paths, &project, false));
+    // Project .rambo resources load only when the project is trusted;
+    // an untrusted project shows the trust banner in Chat instead.
+    let trusted = TrustStore::load(&paths).is_trusted(&project);
+    let host = rt().block_on(Host::load(paths, &project, trusted));
     let mut host_slot = Some(host);
     let project_for_closure = project.clone();
 

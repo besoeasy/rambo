@@ -1,6 +1,6 @@
 use crate::{Item, RamboApp};
 use gpui::{ClipboardItem, Context, KeyDownEvent, Window};
-use rambo_host::permissions::Decision;
+use rambo_host::permissions::{Decision, PermissionRule};
 use rambo_ai::Usage;
 use rambo_session::{EntryKind, Session};
 
@@ -14,6 +14,70 @@ impl RamboApp {
             self.host.audit(&line);
             let _ = p.respond.send(decision);
             self.status = format!("{} {:?}", p.tool, decision);
+        }
+        cx.notify();
+    }
+
+    /// Approve the pending tool call and append a persistent allow rule
+    /// (shell: "<program> *", other actions: exact resource). Applied to
+    /// the live shared rule set immediately and to settings.json.
+    pub fn answer_permission_always(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.pending_permissions.pop_front() {
+            let (action, resource) = rambo_host::permissions::classify_tool(&p.tool, &p.args);
+            let pattern = allow_pattern(&action, &resource);
+            let rule = PermissionRule {
+                action: action.clone(),
+                resource: pattern.clone(),
+                effect: "allow".into(),
+            };
+            self.host.settings.permissions.push(rule.clone());
+            if let Ok(mut rules) = self.rules.lock() {
+                rules.push(rule);
+            }
+            let _ = self.host.settings.save(&self.host.paths);
+            let line = format!(
+                "{{\"tool\":\"{}\",\"args\":{},\"decision\":\"AllowAlways\",\"rule\":\"{}\"}}",
+                p.tool, p.args, pattern
+            );
+            self.host.audit(&line);
+            let _ = p.respond.send(Decision::Allow);
+            self.status = format!("{} allowed always ({pattern})", p.tool);
+        }
+        cx.notify();
+    }
+
+    pub fn answer_question(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
+        if let Some(p) = self.question_queue.pop_front() {
+            let _ = p.respond.send(answer.clone());
+            self.question_input.clear();
+            self.question_cursor = 0;
+            self.status = if answer.is_some() { "Answered question".into() } else { "Dismissed question".into() };
+        }
+        cx.notify();
+    }
+
+    pub fn on_question_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &ev.keystroke;
+        if ks.key == "enter" {
+            let text = self.question_input.trim().to_string();
+            if text.is_empty() {
+                self.answer_question(None, cx);
+            } else {
+                self.answer_question(Some(text), cx);
+            }
+            return;
+        }
+        if ks.key == "escape" {
+            self.answer_question(None, cx);
+            return;
+        }
+        if is_paste(ks) {
+            if let Some(text) = paste_from_clipboard(cx) {
+                let text = text.replace(['\r', '\n'], " ");
+                insert_at(&mut self.question_input, &mut self.question_cursor, &text);
+            }
+        } else {
+            key_edit(&mut self.question_input, &mut self.question_cursor, ev, false);
         }
         cx.notify();
     }
@@ -103,6 +167,9 @@ impl RamboApp {
             Err(e) => self.status = format!("Settings save failed: {e}"),
         }
         self.host.invalidate_system_prompt();
+        if let Ok(mut rules) = self.rules.lock() {
+            *rules = self.host.settings.permissions.clone();
+        }
         // Provider/base URL may have changed: load cached catalog for the
         // new endpoint and refresh discovery in the background.
         self.load_cached_models();
@@ -496,6 +563,21 @@ pub(crate) fn key_edit(text: &mut String, cursor: &mut usize, ev: &KeyDownEvent,
         multiline,
         insert_owned.as_deref(),
     )
+}
+
+/// Pattern for an "Allow always" rule: shell commands allow the whole
+/// program (`git *`); other actions match the exact resource.
+fn allow_pattern(action: &str, resource: &str) -> String {
+    if action == "shell" {
+        let program = resource.split_whitespace().next().unwrap_or("*");
+        if program.contains('*') {
+            program.to_string()
+        } else {
+            format!("{program} *")
+        }
+    } else {
+        resource.to_string()
+    }
 }
 
 pub(crate) fn paste_from_clipboard(cx: &mut Context<RamboApp>) -> Option<String> {
