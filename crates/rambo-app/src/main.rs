@@ -20,6 +20,7 @@ use gpui_platform::application;
 use rambo_agent::{Agent, AgentEvent, Tool};
 use rambo_ai::{OpenAiProvider, Provider, Usage};
 use rambo_host::permissions::PermissionRule;
+use rambo_host::config::ProviderConfig;
 use rambo_host::{Host, Paths, TrustStore, default_project, ensure_project, snapshots::SnapshotStore};
 use project::open_or_create_session;
 use rambo_session::{Session, list_sessions, session_dir};
@@ -84,6 +85,118 @@ pub enum Item {
     Info(String),
 }
 
+/// Editable provider row on the Settings page.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ProviderField {
+    Name,
+    BaseUrl,
+    ApiKey,
+    Model,
+    Priority,
+}
+
+pub struct ProviderDraft {
+    pub name: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    pub priority: String,
+    pub enabled: bool,
+    pub name_focus: FocusHandle,
+    pub base_focus: FocusHandle,
+    pub api_key_focus: FocusHandle,
+    pub model_focus: FocusHandle,
+    pub priority_focus: FocusHandle,
+    pub name_cursor: usize,
+    pub base_cursor: usize,
+    pub api_key_cursor: usize,
+    pub model_cursor: usize,
+    pub priority_cursor: usize,
+}
+
+impl ProviderDraft {
+    pub fn from_config(c: &ProviderConfig, cx: &mut Context<RamboApp>) -> Self {
+        let priority = c.effective_priority().to_string();
+        let base_url = c.base_url.clone();
+        let model = c.model.clone();
+        let api_key = c.api_key.clone().unwrap_or_default();
+        Self {
+            name: c.name.clone(),
+            base_url,
+            api_key,
+            model,
+            priority,
+            enabled: c.enabled,
+            name_focus: cx.focus_handle(),
+            base_focus: cx.focus_handle(),
+            api_key_focus: cx.focus_handle(),
+            model_focus: cx.focus_handle(),
+            priority_focus: cx.focus_handle(),
+            name_cursor: c.name.len(),
+            base_cursor: c.base_url.len(),
+            api_key_cursor: c.api_key.as_ref().map(|k| k.len()).unwrap_or(0),
+            model_cursor: c.model.len(),
+            priority_cursor: priority_len(c.effective_priority()),
+        }
+    }
+
+    pub fn blank(priority: u8, cx: &mut Context<RamboApp>) -> Self {
+        let priority = priority.clamp(1, 100).to_string();
+        Self {
+            name: String::new(),
+            base_url: String::new(),
+            api_key: String::new(),
+            model: String::new(),
+            priority_cursor: priority.len(),
+            priority,
+            enabled: true,
+            name_focus: cx.focus_handle(),
+            base_focus: cx.focus_handle(),
+            api_key_focus: cx.focus_handle(),
+            model_focus: cx.focus_handle(),
+            priority_focus: cx.focus_handle(),
+            name_cursor: 0,
+            base_cursor: 0,
+            api_key_cursor: 0,
+            model_cursor: 0,
+        }
+    }
+
+    pub fn focus_handle(&self, field: ProviderField) -> FocusHandle {
+        match field {
+            ProviderField::Name => self.name_focus.clone(),
+            ProviderField::BaseUrl => self.base_focus.clone(),
+            ProviderField::ApiKey => self.api_key_focus.clone(),
+            ProviderField::Model => self.model_focus.clone(),
+            ProviderField::Priority => self.priority_focus.clone(),
+        }
+    }
+
+    pub fn text_cursor_mut(&mut self, field: ProviderField) -> (&mut String, &mut usize) {
+        match field {
+            ProviderField::Name => (&mut self.name, &mut self.name_cursor),
+            ProviderField::BaseUrl => (&mut self.base_url, &mut self.base_cursor),
+            ProviderField::ApiKey => (&mut self.api_key, &mut self.api_key_cursor),
+            ProviderField::Model => (&mut self.model, &mut self.model_cursor),
+            ProviderField::Priority => (&mut self.priority, &mut self.priority_cursor),
+        }
+    }
+
+    pub fn text(&self, field: ProviderField) -> &str {
+        match field {
+            ProviderField::Name => &self.name,
+            ProviderField::BaseUrl => &self.base_url,
+            ProviderField::ApiKey => &self.api_key,
+            ProviderField::Model => &self.model,
+            ProviderField::Priority => &self.priority,
+        }
+    }
+}
+
+fn priority_len(p: u8) -> usize {
+    p.to_string().len()
+}
+
 pub struct RamboApp {
     pub host: Host,
     pub tools: Vec<Arc<dyn Tool>>,
@@ -101,6 +214,7 @@ pub struct RamboApp {
     pub model_cursor: usize,
     pub base_cursor: usize,
     pub key_cursor: usize,
+    pub provider_drafts: Vec<ProviderDraft>,
     pub editor_cursor: usize,
     pub session: Session,
     pub sessions: Vec<PathBuf>,
@@ -258,6 +372,12 @@ impl RamboApp {
         let model_cursor = model_input.len();
         let base_cursor = base_input.len();
         let key_cursor = key_input.len();
+        let provider_drafts: Vec<ProviderDraft> = host
+            .settings
+            .providers
+            .iter()
+            .map(|p| ProviderDraft::from_config(p, cx))
+            .collect();
         let mut app = Self {
             host,
             tools,
@@ -274,6 +394,7 @@ impl RamboApp {
             model_cursor,
             base_cursor,
             key_cursor,
+            provider_drafts,
             editor_cursor: 0,
             session,
             sessions,
@@ -490,11 +611,20 @@ impl RamboApp {
         self.current_prompt = Some(text.clone());
         self.status = "Working…".into();
 
-        let provider = Arc::new(OpenAiProvider::new(
-            self.host.settings.resolve_base_url(),
-            self.host.settings.resolve_api_key(&self.host.paths),
-        )) as Arc<dyn Provider>;
-        let model = self.host.settings.model.clone();
+        let chain = self.host.settings.provider_chain(&self.host.paths);
+        let entries: Vec<rambo_ai::ChainEntry> = chain
+            .into_iter()
+            .map(|p| rambo_ai::ChainEntry {
+                name: p.name,
+                model: p.model,
+                provider: Arc::new(OpenAiProvider::new(p.base_url, p.api_key)) as Arc<dyn Provider>,
+            })
+            .collect();
+        let model = entries
+            .first()
+            .map(|e| e.model.clone())
+            .unwrap_or_else(|| self.host.settings.model.clone());
+        let provider = Arc::new(rambo_ai::FallbackProvider::new(entries)) as Arc<dyn Provider>;
         let prompt = self.host.system_prompt();
         let tools = self.tools.clone();
         let ctx = self.host.ctx.clone();
@@ -678,6 +808,12 @@ impl RamboApp {
             AgentEvent::Compacted { before_tokens, after_tokens } => {
                 self.transcript.push(Item::Info(format!(
                     "Context compacted: ~{before_tokens} → ~{after_tokens} tokens (old tool output elided)."
+                )));
+            }
+            AgentEvent::ProviderFallback { from, to, error } => {
+                self.transcript.push(Item::Info(format!(
+                    "Provider fallback: {from} failed ({}) → {to}",
+                    crate::theme::truncate(&error, 120)
                 )));
             }
             AgentEvent::VerifyFailed(report) => {

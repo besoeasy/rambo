@@ -54,6 +54,43 @@ impl Paths {
     }
 }
 
+/// One OpenAI-compatible endpoint in the fallback chain. Higher priority
+/// (1–100) is tried first; equal priorities keep config order.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ProviderConfig {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default = "default_priority")]
+    pub priority: u8,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_priority() -> u8 { 100 }
+fn default_enabled() -> bool { true }
+
+impl ProviderConfig {
+    pub fn effective_priority(&self) -> u8 {
+        self.priority.clamp(1, 100)
+    }
+    pub fn from_legacy(s: &Settings) -> Self {
+        Self {
+            name: "Default".into(),
+            base_url: s.base_url.clone(),
+            api_key: s.api_key.clone(),
+            model: s.model.clone(),
+            priority: 100,
+            enabled: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_model")]
@@ -69,6 +106,9 @@ pub struct Settings {
     /// When true, ask-level permission prompts are approved automatically.
     #[serde(default)]
     pub auto_approve: bool,
+    /// Ordered provider/model endpoints. Empty means legacy single-provider.
+    #[serde(default)]
+    pub providers: Vec<ProviderConfig>,
     #[serde(default = "default_project")]
     pub default_project: String,
     #[serde(default)]
@@ -99,6 +139,7 @@ impl Default for Settings {
             max_tokens: None,
             permissions: Vec::new(),
             auto_approve: false,
+            providers: Vec::new(),
             default_project: default_project(),
             enable_bundled_path: true,
         }
@@ -116,12 +157,71 @@ impl Settings {
         if settings.default_project == LEGACY_DEFAULT_PROJECT {
             settings.default_project = default_project();
         }
+        if settings.providers.is_empty() {
+            settings.providers.push(ProviderConfig::from_legacy(&settings));
+        } else {
+            settings.sync_legacy_from_primary();
+        }
         settings
+    }
+
+    /// Keep legacy model/base_url/api_key mirroring the highest-priority
+    /// enabled provider (used by model discovery and the composer pill).
+    pub fn sync_legacy_from_primary(&mut self) {
+        if let Some(top) = self
+            .providers
+            .iter()
+            .filter(|p| p.enabled && !p.base_url.trim().is_empty() && !p.model.trim().is_empty())
+            .max_by_key(|p| p.effective_priority())
+        {
+            self.model = top.model.clone();
+            self.base_url = top.base_url.clone();
+            self.api_key = top.api_key.clone();
+        }
+    }
+
+    /// Enabled providers sorted highest priority first. Falls back to legacy
+    /// single-provider settings if no provider entries are configured.
+    pub fn provider_chain(&self, paths: &Paths) -> Vec<ProviderConfig> {
+        let mut list: Vec<ProviderConfig> = self
+            .providers
+            .iter()
+            .filter(|p| p.enabled && !p.base_url.trim().is_empty() && !p.model.trim().is_empty())
+            .cloned()
+            .collect();
+        if list.is_empty() {
+            list.push(ProviderConfig::from_legacy(self));
+        }
+        let single = list.len() == 1;
+        let env_key = std::env::var("RAMBO_API_KEY")
+            .or_else(|_| std::env::var("OPENAI_API_KEY"))
+            .ok()
+            .filter(|k| !k.trim().is_empty());
+        for p in &mut list {
+            if p.api_key.as_deref().map_or(true, |k| k.trim().is_empty()) {
+                p.api_key = if single { self.resolve_api_key(paths) } else { env_key.clone() };
+            }
+        }
+        for (i, p) in list.iter_mut().enumerate() {
+            p.priority = p.effective_priority();
+            if p.name.trim().is_empty() {
+                p.name = format!("Provider {}", i + 1);
+            }
+        }
+        list.sort_by(|a, b| b.priority.cmp(&a.priority));
+        list
     }
 
     pub fn save(&self, paths: &Paths) -> std::io::Result<()> {
         fs::create_dir_all(&paths.root)?;
-        fs::write(paths.settings_file(), serde_json::to_string_pretty(self).unwrap())
+        let mut clean = self.clone();
+        for (i, p) in clean.providers.iter_mut().enumerate() {
+            p.priority = p.effective_priority();
+            if p.name.trim().is_empty() {
+                p.name = format!("Provider {}", i + 1);
+            }
+        }
+        fs::write(paths.settings_file(), serde_json::to_string_pretty(&clean).unwrap())
     }
 
     /// Resolve API key: settings -> auth.json -> env.
@@ -182,5 +282,51 @@ impl TrustStore {
         let key = fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
         self.map.insert(key.to_string_lossy().to_string(), trusted);
         self.save(paths)
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    fn p(name: &str, priority: u8, enabled: bool) -> ProviderConfig {
+        ProviderConfig {
+            name: name.into(),
+            base_url: format!("http://{name}/v1"),
+            api_key: None,
+            model: format!("{name}-model"),
+            priority,
+            enabled,
+        }
+    }
+
+    #[test]
+    fn chain_sorts_by_priority_and_skips_disabled() {
+        let mut s = Settings::default();
+        s.providers = vec![p("low", 10, true), p("off", 100, false), p("high", 90, true), p("mid", 50, true)];
+        let chain = s.provider_chain(&Paths::with_root("/tmp/rambo-test"));
+        let names: Vec<_> = chain.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["high", "mid", "low"]);
+    }
+
+    #[test]
+    fn priority_is_clamped_to_1_100() {
+        let mut s = Settings {
+            providers: vec![p("zero", 0, true), p("over", 255, true)],
+            ..Settings::default()
+        };
+        s.sync_legacy_from_primary();
+        let chain = s.provider_chain(&Paths::with_root("/tmp/rambo-test"));
+        assert_eq!(chain[0].priority, 100);
+        assert_eq!(chain[1].priority, 1);
+    }
+
+    #[test]
+    fn single_provider_falls_back_to_legacy_key_resolution() {
+        let mut s = Settings::default();
+        s.api_key = Some("legacy-key".into());
+        s.providers = vec![p("one", 100, true)];
+        let chain = s.provider_chain(&Paths::with_root("/tmp/rambo-test"));
+        assert_eq!(chain[0].api_key.as_deref(), Some("legacy-key"));
     }
 }

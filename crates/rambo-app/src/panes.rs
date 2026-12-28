@@ -4,7 +4,7 @@
 
 use crate::project::changed_files;
 use crate::theme::*;
-use crate::{Item, Page, RamboApp, ReviewTab};
+use crate::{Item, Page, ProviderField, RamboApp, ReviewTab};
 use gpui::prelude::*;
 use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedString, Window, div, px, rgb};
 use rambo_host::default_project;
@@ -429,11 +429,198 @@ impl RamboApp {
             .child(col)
     }
 
+    fn render_provider_draft(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let Some(d) = self.provider_drafts.get(idx) else {
+            return div();
+        };
+        let name_focused = d.name_focus.is_focused(window);
+        let base_focused = d.base_focus.is_focused(window);
+        let key_focused = d.api_key_focus.is_focused(window);
+        let model_focused = d.model_focus.is_focused(window);
+        let priority_focused = d.priority_focus.is_focused(window);
+        let name = d.name.clone();
+        let base_url = d.base_url.clone();
+        let api_key = d.api_key.clone();
+        let model = d.model.clone();
+        let priority = d.priority.clone();
+        let name_cursor = d.name_cursor;
+        let base_cursor = d.base_cursor;
+        let key_cursor = d.api_key_cursor;
+        let model_cursor = d.model_cursor;
+        let priority_cursor = d.priority_cursor;
+        let enabled = d.enabled;
+
+        let input_style = |id: String, focused: bool| {
+            div()
+                .id(ElementId::from(SharedString::from(id)))
+                .w_full()
+                .px_2()
+                .py_1()
+                .rounded(px(9.))
+                .bg(rgb(DARK))
+                .border_1()
+                .border_color(rgb(if focused { ACCENT } else { BORDER }))
+                .text_xs()
+        };
+        let shown = |text: &str, cursor: usize, focused: bool, placeholder: &'static str| -> Div {
+            if text.is_empty() && !focused {
+                div().text_color(rgb(MUTED)).child(placeholder)
+            } else {
+                div().child(cursor_text(text, cursor))
+            }
+        };
+
+        let name_el = input_style(format!("prov-{idx}-name"), name_focused)
+            .track_focus(&self.provider_drafts[idx].name_focus)
+            .on_key_down(cx.listener(move |this, ev, window, cx| {
+                this.on_provider_key(idx, ProviderField::Name, ev, window, cx)
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                window.focus(&this.provider_drafts[idx].name_focus, cx);
+            }))
+            .child(shown(&name, name_cursor, name_focused, "Optional name"));
+        let priority_el = input_style(format!("prov-{idx}-priority"), priority_focused)
+            .track_focus(&self.provider_drafts[idx].priority_focus)
+            .on_key_down(cx.listener(move |this, ev, window, cx| {
+                this.on_provider_key(idx, ProviderField::Priority, ev, window, cx)
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                window.focus(&this.provider_drafts[idx].priority_focus, cx);
+            }))
+            .child(shown(&priority, priority_cursor, priority_focused, "100"));
+        let base_el = input_style(format!("prov-{idx}-base"), base_focused)
+            .track_focus(&self.provider_drafts[idx].base_focus)
+            .on_key_down(cx.listener(move |this, ev, window, cx| {
+                this.on_provider_key(idx, ProviderField::BaseUrl, ev, window, cx)
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                window.focus(&this.provider_drafts[idx].base_focus, cx);
+            }))
+            .child(shown(&base_url, base_cursor, base_focused, "https://api.openai.com/v1"));
+        let model_el = input_style(format!("prov-{idx}-model"), model_focused)
+            .track_focus(&self.provider_drafts[idx].model_focus)
+            .on_key_down(cx.listener(move |this, ev, window, cx| {
+                this.on_provider_key(idx, ProviderField::Model, ev, window, cx)
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                window.focus(&this.provider_drafts[idx].model_focus, cx);
+            }))
+            .child(shown(&model, model_cursor, model_focused, "model id"));
+        let key_el = input_style(format!("prov-{idx}-key"), key_focused)
+            .track_focus(&self.provider_drafts[idx].api_key_focus)
+            .on_key_down(cx.listener(move |this, ev, window, cx| {
+                this.on_provider_key(idx, ProviderField::ApiKey, ev, window, cx)
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                window.focus(&this.provider_drafts[idx].api_key_focus, cx);
+            }))
+            .child(shown(&api_key, key_cursor, key_focused, "API key (optional)"));
+        let enabled_toggle = div()
+            .id(ElementId::from(SharedString::from(format!("prov-{idx}-enabled"))))
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded(px(9.))
+            .text_xs()
+            .bg(rgb(if enabled { PANEL2 } else { DARK }))
+            .border_1()
+            .border_color(rgb(if enabled { ACCENT } else { BORDER }))
+            .text_color(rgb(if enabled { TEXT } else { MUTED }))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_provider_enabled(idx, cx)))
+            .child(div().w(px(6.)).h(px(6.)).rounded_md().bg(rgb(if enabled { ACCENT } else { BORDER_HI })))
+            .child(if enabled { "Enabled" } else { "Paused" });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(px(12.))
+            .bg(rgb(PANEL2))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_end()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .flex_1()
+                            .child(settings_label("Name"))
+                            .child(name_el),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .w(px(76.))
+                            .child(settings_label("Priority"))
+                            .child(priority_el),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .w(px(86.))
+                            .child(settings_label("State"))
+                            .child(enabled_toggle),
+                    )
+                    .child(
+                        btn(
+                            ElementId::from(SharedString::from(format!("prov-{idx}-remove"))),
+                            "Remove",
+                            RED,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_provider(idx, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .flex_1()
+                            .child(settings_label("Base URL"))
+                            .child(base_el),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .flex_1()
+                            .child(settings_label("Model"))
+                            .child(model_el),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(settings_label("API key"))
+                    .child(key_el),
+            )
+    }
+
     pub(crate) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let project_focused = self.project_focus.is_focused(window);
-        let model_focused = self.model_focus.is_focused(window);
-        let base_focused = self.base_focus.is_focused(window);
-        let key_focused = self.key_focus.is_focused(window);
         let field = |id: &'static str, focused: bool| {
             div()
                 .id(id)
@@ -489,54 +676,41 @@ impl RamboApp {
                 ),
         );
 
+        let mut provider_rows = div().flex().flex_col().gap_3();
+        if self.provider_drafts.is_empty() {
+            provider_rows = provider_rows.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("No providers configured. Add one to start a fallback chain."),
+            );
+        }
+        for i in 0..self.provider_drafts.len() {
+            provider_rows = provider_rows.child(self.render_provider_draft(i, window, cx));
+        }
         let model_card = settings_card(
-            "Model & provider",
-            "OpenAI-compatible endpoint used for chat. Settings are saved to ~/.rambo/settings.json.",
+            "Providers",
+            "OpenAI-compatible endpoints tried by priority (1–100, higher first). On any error Rambo automatically chains to the next model.",
             div()
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(provider_rows)
                 .child(
-                    div().flex().flex_col().gap_2()
-                        .child(settings_label("Model"))
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
                         .child(
-                            field("model-input", model_focused)
-                                .track_focus(&self.model_focus)
-                                .on_key_down(cx.listener(Self::on_model_key))
-                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                                    window.focus(&this.model_focus, cx);
-                                }))
-                                .child(cursor_text(&self.model_input, self.model_cursor)),
-                        ),
-                )
-                .child(
-                    div().flex().flex_col().gap_2()
-                        .child(settings_label("Base URL"))
+                            btn("add-provider", "+ Add provider", PANEL2)
+                                .on_click(cx.listener(|this, _, _, cx| this.add_provider(cx))),
+                        )
                         .child(
-                            field("base-input", base_focused)
-                                .track_focus(&self.base_focus)
-                                .on_key_down(cx.listener(Self::on_base_key))
-                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                                    window.focus(&this.base_focus, cx);
-                                }))
-                                .child(cursor_text(&self.base_input, self.base_cursor)),
-                        ),
-                )
-                .child(
-                    div().flex().flex_col().gap_2()
-                        .child(settings_label("API key"))
-                        .child(
-                            field("key-input", key_focused)
-                                .track_focus(&self.key_focus)
-                                .on_key_down(cx.listener(Self::on_key_key))
-                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                                    window.focus(&this.key_focus, cx);
-                                }))
-                                .child(if self.key_input.is_empty() {
-                                    div().text_color(rgb(MUTED)).child("Not set — paste a key")
-                                } else {
-                                    div().child(cursor_text("••••••••", self.key_cursor))
-                                }),
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child("Disabled rows are skipped · small changes apply on Save"),
                         ),
                 )
                 .child(

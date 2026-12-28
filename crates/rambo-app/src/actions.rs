@@ -1,5 +1,6 @@
-use crate::{Item, RamboApp};
+use crate::{Item, ProviderDraft, ProviderField, RamboApp};
 use gpui::{ClipboardItem, Context, KeyDownEvent, Window};
+use rambo_host::config::ProviderConfig;
 use rambo_host::permissions::{Decision, PermissionRule};
 use rambo_ai::Usage;
 use rambo_session::{EntryKind, Session};
@@ -182,11 +183,39 @@ impl RamboApp {
     }
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
-        self.host.settings.model = self.model_input.trim().to_string();
-        self.host.settings.base_url = self.base_input.trim().to_string();
-        self.host.settings.api_key = if self.key_input.trim().is_empty() { None } else { Some(self.key_input.trim().to_string()) };
+        let mut configs = Vec::with_capacity(self.provider_drafts.len());
+        for (i, d) in self.provider_drafts.iter().enumerate() {
+            let priority = d.priority.trim().parse::<u8>().unwrap_or(100).clamp(1, 100);
+            let name = if d.name.trim().is_empty() {
+                format!("Provider {}", i + 1)
+            } else {
+                d.name.trim().to_string()
+            };
+            configs.push(ProviderConfig {
+                name,
+                base_url: d.base_url.trim().to_string(),
+                api_key: if d.api_key.trim().is_empty() { None } else { Some(d.api_key.trim().to_string()) },
+                model: d.model.trim().to_string(),
+                priority,
+                enabled: d.enabled,
+            });
+        }
+        self.host.settings.providers = configs;
+        self.host.settings.sync_legacy_from_primary();
+        self.model_input = self.host.settings.model.clone();
+        self.model_cursor = self.model_input.len();
+        self.base_input = self.host.settings.base_url.clone();
+        self.base_cursor = self.base_input.len();
+        self.key_input = self.host.settings.api_key.clone().unwrap_or_default();
+        self.key_cursor = self.key_input.len();
+        // Normalize draft priorities so the UI shows the clamped values.
+        for d in &mut self.provider_drafts {
+            let p = d.priority.trim().parse::<u8>().unwrap_or(100).clamp(1, 100);
+            d.priority = p.to_string();
+            d.priority_cursor = d.priority.len();
+        }
         match self.host.settings.save(&self.host.paths) {
-            Ok(_) => self.status = "Settings saved to ~/.rambo/settings.json".into(),
+            Ok(_) => self.status = format!("Settings saved · {} provider(s)", self.host.settings.providers.len()),
             Err(e) => self.status = format!("Settings save failed: {e}"),
         }
         self.host.invalidate_system_prompt();
@@ -197,6 +226,74 @@ impl RamboApp {
         // new endpoint and refresh discovery in the background.
         self.load_cached_models();
         self.refresh_models(cx);
+        cx.notify();
+    }
+
+    pub fn add_provider(&mut self, cx: &mut Context<Self>) {
+        let min_priority = self
+            .provider_drafts
+            .iter()
+            .filter_map(|d| d.priority.trim().parse::<u8>().ok())
+            .min()
+            .unwrap_or(100);
+        let priority = min_priority.saturating_sub(10).max(1);
+        self.provider_drafts.push(ProviderDraft::blank(priority, cx));
+        self.status = format!("Added provider (priority {priority}) — fill details and Save settings");
+        cx.notify();
+    }
+
+    pub fn remove_provider(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx < self.provider_drafts.len() {
+            let removed = self.provider_drafts.remove(idx);
+            let label = if removed.name.trim().is_empty() { format!("provider {}", idx + 1) } else { removed.name };
+            self.status = format!("Removed {label} — Save settings to persist");
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_provider_enabled(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if let Some(d) = self.provider_drafts.get_mut(idx) {
+            d.enabled = !d.enabled;
+            let state = if d.enabled { "enabled" } else { "disabled" };
+            let label = if d.name.trim().is_empty() { format!("Provider {}", idx + 1) } else { d.name.clone() };
+            self.status = format!("{label} {state} — Save settings to persist");
+            cx.notify();
+        }
+    }
+
+    pub fn on_provider_key(
+        &mut self,
+        idx: usize,
+        field: ProviderField,
+        ev: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(d) = self.provider_drafts.get_mut(idx) else { return };
+        if is_paste(&ev.keystroke) {
+            if let Some(text) = paste_from_clipboard(cx) {
+                let text = if field == ProviderField::Priority {
+                    text.chars().filter(|c| c.is_ascii_digit()).take(3).collect()
+                } else {
+                    text.replace(['\r', '\n'], " ")
+                };
+                let (s, cursor) = d.text_cursor_mut(field);
+                insert_at(s, cursor, &text);
+            }
+        } else if field == ProviderField::Priority {
+            let mut tmp = d.priority.clone();
+            let mut cur = d.priority_cursor;
+            key_edit(&mut tmp, &mut cur, ev, false);
+            tmp.retain(|c| c.is_ascii_digit());
+            if tmp.len() > 3 {
+                tmp.truncate(3);
+            }
+            d.priority = tmp;
+            d.priority_cursor = d.priority.len();
+        } else {
+            let (s, cursor) = d.text_cursor_mut(field);
+            key_edit(s, cursor, ev, false);
+        }
         cx.notify();
     }
 

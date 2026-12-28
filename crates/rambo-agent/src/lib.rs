@@ -135,6 +135,8 @@ pub enum AgentEvent {
     Message(Message),
     /// Context was compacted/elided; UI may show status.
     Compacted { before_tokens: usize, after_tokens: usize },
+    /// Provider chain failed over to a backup model.
+    ProviderFallback { from: String, to: String, error: String },
     /// Verification (tests/lint) failed before completion; agent will continue.
     VerifyFailed(String),
     Done { final_text: String },
@@ -268,6 +270,9 @@ impl Agent {
                     AiEvent::ThinkingDelta(t) => Self::emit(tx, AgentEvent::ThinkingDelta(t)),
                     AiEvent::ToolCall(c) => calls.push(c),
                     AiEvent::Done { usage: u, .. } => usage = u,
+                    AiEvent::Fallback { from, to, error } => {
+                        Self::emit(tx, AgentEvent::ProviderFallback { from, to, error });
+                    }
                     AiEvent::Error(e) => {
                         Self::emit(tx, AgentEvent::Error(e.clone()));
                         return Err(AiError::Provider(e));

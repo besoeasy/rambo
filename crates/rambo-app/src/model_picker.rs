@@ -108,6 +108,22 @@ impl RamboApp {
 
     pub(crate) fn select_model(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.host.settings.model = id.clone();
+        let primary_idx = self
+            .host
+            .settings
+            .providers
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.enabled && !p.base_url.trim().is_empty() && !p.model.trim().is_empty())
+            .max_by_key(|(_, p)| p.effective_priority())
+            .map(|(i, _)| i);
+        if let Some(idx) = primary_idx {
+            self.host.settings.providers[idx].model = id.clone();
+            if let Some(d) = self.provider_drafts.get_mut(idx) {
+                d.model = id.clone();
+                d.model_cursor = id.len();
+            }
+        }
         match self.host.settings.save(&self.host.paths) {
             Ok(_) => self.status = format!("Model: {id}"),
             Err(e) => self.status = format!("Model saved in memory; settings write failed: {e}"),

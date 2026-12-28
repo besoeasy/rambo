@@ -63,6 +63,8 @@ pub enum AiEvent {
     ThinkingDelta(String),
     ToolCall(ToolCall),
     Done { usage: Usage, stop_reason: String },
+    /// Priority chain failed over from one provider/model to the next.
+    Fallback { from: String, to: String, error: String },
     Error(String),
 }
 
@@ -100,7 +102,9 @@ impl fmt::Display for ToolCall {
     }
 }
 
+pub mod fallback;
 pub mod openai;
+pub use fallback::{ChainEntry, FallbackProvider};
 pub use openai::OpenAiProvider;
 
 #[cfg(test)]
