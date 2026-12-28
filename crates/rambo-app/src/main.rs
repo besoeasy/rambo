@@ -7,7 +7,7 @@ use gpui::{App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, KeyDown
 use gpui_platform::application;
 use rambo_agent::{Agent, AgentEvent, Tool};
 use rambo_ai::{OpenAiProvider, Provider};
-use rambo_host::{Host, Paths, default_project, ensure_project, permissions::Decision};
+use rambo_host::{Host, Paths, default_project, ensure_project, permissions::Decision, snapshots::SnapshotStore};
 use rambo_session::{Session, list_sessions, session_dir};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -79,6 +79,8 @@ pub struct RamboApp {
     pub status: String,
     pub current_prompt: Option<String>,
     pub edited: bool,
+    pub snapshots: SnapshotStore,
+    pub snapshot_count: usize,
 }
 
 impl RamboApp {
@@ -135,6 +137,8 @@ impl RamboApp {
             Err(_) => (None, Arc::new(Mutex::new(String::new()))),
         };
         let files = list_project_files(&project);
+        let snapshots = SnapshotStore::new(&host.paths.root, &project);
+        let snapshot_count = snapshots.list().len();
 
         let key_input = host.settings.api_key.clone().unwrap_or_default();
         let model_input = host.settings.model.clone();
@@ -174,6 +178,8 @@ impl RamboApp {
             status: "Ready".into(),
             current_prompt: None,
             edited: false,
+            snapshots,
+            snapshot_count,
         };
         window.focus(&app.chat_focus, cx);
 
@@ -218,6 +224,7 @@ impl RamboApp {
     }
 
     fn refresh_changes(&mut self) {
+        self.snapshot_count = self.snapshots.list().len();
         let p = &self.project;
         let out = std::process::Command::new("git")
             .args(["-C", &p.to_string_lossy(), "status", "--short"])
@@ -321,6 +328,8 @@ impl RamboApp {
                 self.sessions = list_sessions(&self.host.paths.root, &project);
                 self.transcript.clear();
                 self.files = list_project_files(&project);
+                self.snapshots = SnapshotStore::new(&self.host.paths.root, &project);
+                self.snapshot_count = self.snapshots.list().len();
                 if let Ok(t) = spawn_shell(&project) {
                     self.terminal_output = t.output.clone();
                     self.terminal = Some(t);
@@ -337,6 +346,8 @@ impl RamboApp {
         if text.is_empty() || self.running {
             return;
         }
+        let _ = self.snapshots.snapshot("turn");
+        self.snapshot_count = self.snapshots.list().len();
         self.chat_input.clear();
         self.transcript.push(Item::User(text.clone()));
         self.running = true;
@@ -472,6 +483,22 @@ impl RamboApp {
         if let Some(p) = self.install_queue.front() {
             cx.write_to_clipboard(ClipboardItem::new_string(p.request.command.clone()));
             self.status = "Install command copied".into();
+        }
+        cx.notify();
+    }
+
+    pub fn undo_last_snapshot(&mut self, cx: &mut Context<Self>) {
+        match self.snapshots.undo_last() {
+            Ok(id) => {
+                self.snapshot_count = self.snapshots.list().len();
+                self.refresh_files();
+                self.refresh_changes();
+                self.editor_content.clear();
+                self.editor_path = None;
+                self.editor_dirty = false;
+                self.status = format!("Undone snapshot {id}");
+            }
+            Err(e) => self.status = format!("Undo failed: {e}"),
         }
         cx.notify();
     }

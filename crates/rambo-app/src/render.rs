@@ -372,8 +372,10 @@ impl RamboApp {
                         this.refresh_changes();
                         this.status = "Changes refreshed".into();
                         cx.notify();
-                    }))))
-            .child(div().text_color(rgb(MUTED)).child("git status + diff --stat (workspace)"))
+                    })))
+                .child(btn("undo-turn", format!("Undo last turn ({})", self.snapshot_count), RED)
+                    .on_click(cx.listener(|this, _, _, cx| this.undo_last_snapshot(cx)))))
+            .child(div().text_color(rgb(MUTED)).child("Snapshots are taken before every turn · git status + diff --stat"))
             .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
                 .child(lines(&self.changes_text, 200)))
     }

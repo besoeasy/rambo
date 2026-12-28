@@ -6,6 +6,7 @@ pub mod permissions;
 pub mod plugins;
 pub mod prompt;
 pub mod skills;
+pub mod snapshots;
 
 pub use config::{Paths, Settings, TrustStore};
 use rambo_agent::{Agent, Tool, ToolContext};
