@@ -111,15 +111,20 @@ impl RamboApp {
     }
 
     pub(crate) fn save_editor(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = &self.editor_path {
-            match std::fs::write(path, &self.editor_content) {
-                Ok(_) => {
-                    self.editor_dirty = false;
-                    self.status = format!("Saved {}", path.display());
-                    self.refresh_files();
-                    self.refresh_changes();
-                }
-                Err(e) => self.status = format!("Save failed: {e}"),
+        if let Some(path) = self.editor_path.clone() {
+            // Mark before writing (held >=5s past the save): if another
+            // Rambo instance holds this file, refuse instead of clobber.
+            match rambo_tools::filelock::try_mark_file(&self.host.paths.root, &path) {
+                Ok(_mark) => match std::fs::write(&path, &self.editor_content) {
+                    Ok(_) => {
+                        self.editor_dirty = false;
+                        self.status = format!("Saved {}", path.display());
+                        self.refresh_files();
+                        self.refresh_changes();
+                    }
+                    Err(e) => self.status = format!("Save failed: {e}"),
+                },
+                Err(e) => self.status = format!("Save blocked: {e}"),
             }
         }
         cx.notify();

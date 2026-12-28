@@ -24,10 +24,26 @@ pub trait VerifyProvider: Send + Sync {
     async fn verify(&self, cwd: &Path) -> Option<String>;
 }
 
+fn default_rambo_home() -> PathBuf {
+    if let Ok(h) = std::env::var("RAMBO_HOME") {
+        if !h.is_empty() {
+            return PathBuf::from(h);
+        }
+    }
+    if let Ok(h) = std::env::var("HOME") {
+        if !h.is_empty() {
+            return PathBuf::from(h).join(".rambo");
+        }
+    }
+    PathBuf::from("/tmp/.rambo")
+}
+
 #[derive(Clone)]
 pub struct ToolContext {
     pub cwd: PathBuf,
     pub workspace: PathBuf,
+    /// Rambo data home (~/.rambo): file-edit marks/locks live here.
+    pub rambo_home: PathBuf,
     /// Directories prepended to PATH for agent commands (bundled bin).
     pub extra_bin: Vec<PathBuf>,
     /// Optional install-request hook: called with a missing tool name.
@@ -47,6 +63,7 @@ impl ToolContext {
         let cwd = cwd.into();
         Self {
             workspace: cwd.clone(),
+            rambo_home: default_rambo_home(),
             cwd,
             extra_bin: Vec::new(),
             request_install: None,

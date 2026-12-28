@@ -84,6 +84,7 @@ impl Host {
         let mut ctx = ToolContext::new(project);
         ctx.extra_bin = extra_bin;
         ctx.diagnostics = Some(lsp_manager.clone());
+        ctx.rambo_home = paths.root.clone();
         let mut tools = rambo_tools::default_tools();
         let mut diagnostics = Vec::new();
 

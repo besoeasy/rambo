@@ -68,7 +68,8 @@ pub fn classify_tool(tool: &str, args: &Value) -> (String, String) {
         "bash" => ("shell".into(), s("command")),
         "write" | "edit" => ("edit".into(), s("path")),
         "read" | "grep" | "glob" | "ls" => ("read".into(), args.to_string()),
-        "subagent" => ("subagent".into(), s("agent")),
+        // No subagents by design (single agent only, plan decision #21):
+        // a "subagent" tool call would fall through to execute/ask.
         "install_tool" | "list_tools" => ("read".into(), tool.into()),
         _ => ("execute".into(), tool.into()),
     }

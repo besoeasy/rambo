@@ -96,6 +96,13 @@ impl Tool for WriteTool {
                 return ToolResult::err(format!("mkdir {}: {e}", parent.display()));
             }
         }
+        // Mark before editing: held >=5s after the write (see filelock),
+        // so no two Rambo instances edit this file at once. The guard
+        // drops at return; release is deferred past the minimum hold.
+        let _mark = match crate::filelock::mark_file(&ctx.rambo_home, &full).await {
+            Ok(m) => m,
+            Err(e) => return ToolResult::err(e),
+        };
         if let Err(e) = fs::write(&full, &content) {
             return ToolResult::err(format!("write {}: {e}", full.display()));
         }
@@ -144,6 +151,12 @@ impl Tool for EditTool {
             return ToolResult::err("old_string is empty");
         }
         let full = resolve(&ctx.cwd, &path);
+        // Mark before reading for edit: the read-modify-write window is
+        // the critical section another instance must not interleave with.
+        let _mark = match crate::filelock::mark_file(&ctx.rambo_home, &full).await {
+            Ok(m) => m,
+            Err(e) => return ToolResult::err(e),
+        };
         let text = match fs::read_to_string(&full) {
             Ok(t) => t,
             Err(e) => return ToolResult::err(format!("read {}: {e}", full.display())),

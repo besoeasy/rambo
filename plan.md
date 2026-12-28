@@ -155,6 +155,7 @@ Linux-only; desktop integration is left to AppImageLauncher/Gear Lever
 | 18 | Core instructions | Prefer tools + install missing; >500 lines ⇒ module/component; experiments in `/tmp`; after every edit, suggest next steps (§7) |
 | 19 | UI redesign (Codex-like, Variant C "Review Split") | **Pages, not one everything-at-once screen.** Slim icon rail switches whole pages (Chat, Files, Terminal, Changes, System, Tools, Settings). Chat page is split: centred transcript/composer left, permanent-but-collapsible Review pane right (Review diff with per-file Accept/Revert + snapshots, Terminal tab). Chosen 2026-12-28 from rendered mockups over Calm/Workbench/Palette-first and Codex Sidebar/Topbar alternatives |
 | 20 | Sessions under a project | **No session dangles alone.** Every session is created under exactly one canonical project directory (`~/.rambo/sessions/--<cwd>--/`, header `cwd` = project); failures fall back to the default project, never an unpersisted in-memory session. Picker groups sessions under their project (`list_projects`); opening a foreign-project session switches project context first |
+| 21 | Single agent only | **No subagents or agent presets** (removed 2026-12-28): one agent works sequentially, which stays conflict-free by construction. Supersedes the subagent/preset items in §1.2 "Rambo takes", §6.1 and Phase 2. File edits are additionally guarded by per-file marks (`rambo-tools::filelock`): marked before writing, held ≥5 s, cross-process via `<rambo_home>/locks/` + in-process registry, so two Rambo instances never edit the same file at once |
 
 ---
 
@@ -291,6 +292,11 @@ Shipped:
   click-to-expand tool rows, composer pills (model → Settings, tokens,
   status). App split into `theme.rs` / `workspace.rs` / `panes.rs` /
   `project.rs` (all <500 lines).
+- File marks (`rambo-tools::filelock`, decision #21): write/edit tools,
+  GUI editor save, and snapshot restore mark the target file before
+  writing (in-process registry + `<rambo_home>/locks/` lock files,
+  token-verified release, dead-pid/120 s stale stealing) and release
+  only after a 5-second minimum hold.
 
 Remaining (next steps):
 
@@ -315,7 +321,7 @@ Remaining (next steps):
 | Verify loop | Project commands (`build/test/lint` from `.rambo/project.toml`), format-on-edit (bundled ruff/biome/shfmt + host formatters), structured results panel |
 | Safety | Per-turn snapshots: undo/redo turn, restore file (§8) |
 | Git/GitHub | `git_status/diff/log/blame/branch`, worktrees, commit/PR via `gh` (gated) |
-| Orchestration | `todo_write/read`, `question` (GUI dialog), `subagent` (background by default), agents: `build`, `plan`, `explore`, `general`, `reviewer` + custom `.rambo/agents/*.md` |
+| Orchestration | `todo_write/read`, `question` (GUI dialog) — **single agent only; no subagents/presets (#21)** |
 | Scale | `codemode` (sandboxed JS via rquickjs; only script output enters context), `tool_search` (BM25 over deferred tools) |
 | Knowledge/media | `web_search`, `web_fetch`, PDF extraction, screenshot (grim/scrot), clipboard (wl-copy/xclip) |
 | Linux system | `system_info`, processes, journal/systemd, packages (apt/dnf/pacman/apk/zypper), network (`ss`/DNS), docker/podman (§11) |
@@ -540,7 +546,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 |---|---|---|
 | **0 — Core skeleton** | Workspace (`rambo-ai/agent/session/tools/host`), OpenAI-compat streaming provider, agent loop with steering/abort, JSONL tree sessions, fake-provider tests | `cargo test` green offline; streams text + tool calls from a local mock server |
 | **1 — GUI MVP + packaging** | GPUI app: transcript/composer, sessions sidebar (tree graph), permission dialogs, Changes/snapshots, **Files panel (showcase + edit)**, **Terminal panel (PTY tabs)**, project open + default `/tmp/rambo`, core instructions (§7), Tier-1 coding tools, **AppImage pipeline (dual-arch) from day one** | Fix a bug end-to-end in the GUI against Ollama/OpenAI; AppImage launches on a bare container; bundled-tools check green |
-| **2 — Code intelligence + system wedge** | LSP manager + diagnostics-after-edit, tree-sitter outline/repo-map, verify loop (build/test/lint/format), git tools, todos, `question`, background subagents + presets (`build/plan/explore/general/reviewer`), System panel + investigation tools + config dry-run/rollback | Agent self-corrects type errors without being told; "service down → diagnosis → fix → rollback path" completable in GUI |
+| **2 — Code intelligence + system wedge** | LSP manager + diagnostics-after-edit, tree-sitter outline/repo-map, verify loop (build/test/lint/format), git tools, todos, `question`, System panel + investigation tools + config dry-run/rollback | Agent self-corrects type errors without being told; "service down → diagnosis → fix → rollback path" completable in GUI |
 | **3 — Extensibility** | Plugin host (§9) + example plugins (Rust, Python-on-bundled) + GUI plugin management, MCP client (stdio/HTTP/OAuth), `codemode`, `tool_search`, skills + prompt templates full pass | Third-party Python plugin adds a tool + a `tool_call` hook with zero rambo changes; 100+ tool catalog stays usable via deferred loading |
 | **4 — Scale & polish** | Anthropic/Gemini providers + OAuth, virtual/router models, multi-run compare + Fusion, session goals, changes walkthrough, preview/attach-context, web/server mode (same frontend over axum+WS), `bwrap` sandbox mode, local-model panel, browser tool (host Chromium), themes/i18n | Long-running multi-agent tasks visible and steerable; optional encrypted remote access |
 

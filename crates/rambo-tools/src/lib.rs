@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub mod bash;
+pub mod filelock;
 pub mod fs_tools;
 pub mod git;
 pub mod lsp_tool;

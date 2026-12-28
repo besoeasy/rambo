@@ -1,6 +1,7 @@
 //! Lightweight per-turn filesystem snapshots (shadow copies under
 //! ~/.rambo/snapshots/<project-key>/<timestamp>/). Used for "Undo turn".
 
+use rambo_tools::filelock::try_mark_file;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,11 @@ impl SnapshotStore {
 
     fn project_root(&self) -> PathBuf {
         self.root.join(&self.key)
+    }
+
+    /// Rambo home (parent of snapshots/): file marks live under it.
+    fn rambo_home(&self) -> PathBuf {
+        self.root.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.root.clone())
     }
 
     /// Snapshot the project before a turn. Returns the snapshot id (timestamp).
@@ -71,10 +77,11 @@ impl SnapshotStore {
             return Err(io::Error::other("no snapshots to restore"));
         };
         let snap = self.project_root().join(id);
+        let home = self.rambo_home();
         // Remove files in project that don't exist in snapshot.
-        remove_extra(&self.project, &snap, &self.project)?;
+        remove_extra(&self.project, &snap, &self.project, &home)?;
         // Copy snapshot files back preserving content.
-        copy_back(&snap, &self.project);
+        copy_back(&snap, &self.project, &home);
         // Restore editor snapshots too? handled by caller refreshing.
         Ok(id.clone())
     }
@@ -88,6 +95,8 @@ impl SnapshotStore {
         };
         let src = self.project_root().join(id).join(rel);
         let dst = self.project.join(rel);
+        // Mark before touching the file (held >=5s after this returns).
+        let _mark = try_mark_file(&self.rambo_home(), &dst).map_err(io::Error::other)?;
         if src.is_file() {
             if let Some(p) = dst.parent() {
                 fs::create_dir_all(p)?;
@@ -131,7 +140,7 @@ fn copy_tree(src: &Path, dest: &Path, root: &Path, bytes: &mut u64) -> io::Resul
     Ok(())
 }
 
-fn remove_extra(project: &Path, snap: &Path, root: &Path) -> io::Result<()> {
+fn remove_extra(project: &Path, snap: &Path, root: &Path, home: &Path) -> io::Result<()> {
     for e in fs::read_dir(project)? {
         let e = e?;
         let name = e.file_name().to_string_lossy().to_string();
@@ -143,18 +152,18 @@ fn remove_extra(project: &Path, snap: &Path, root: &Path) -> io::Result<()> {
         let target = snap.join(rel);
         if e.file_type()?.is_dir() {
             if target.is_dir() {
-                remove_extra(&p, snap, root)?;
-            } else {
+                remove_extra(&p, snap, root, home)?;
+            } else if try_mark_file(home, &p).is_ok() {
                 fs::remove_dir_all(&p)?;
             }
-        } else if !target.exists() {
+        } else if !target.exists() && try_mark_file(home, &p).is_ok() {
             fs::remove_file(&p)?;
         }
     }
     Ok(())
 }
 
-fn copy_back(snap: &Path, project: &Path) {
+fn copy_back(snap: &Path, project: &Path, home: &Path) {
     let Ok(rd) = fs::read_dir(snap) else { return };
     for e in rd.flatten() {
         let from = e.path();
@@ -162,8 +171,10 @@ fn copy_back(snap: &Path, project: &Path) {
         let to = project.join(rel);
         if from.is_dir() {
             let _ = fs::create_dir_all(&to);
-            copy_back(&from, &to);
+            copy_back(&from, &to, home);
         } else if from.is_file() {
+            // Skip files another Rambo instance currently holds marked.
+            let Ok(_mark) = try_mark_file(home, &to) else { continue };
             if let Some(p) = to.parent() {
                 let _ = fs::create_dir_all(p);
             }
