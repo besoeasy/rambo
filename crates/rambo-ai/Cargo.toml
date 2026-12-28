@@ -1,0 +1,14 @@
+[package]
+name = "rambo-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+futures-util.workspace = true
+thiserror.workspace = true
+reqwest.workspace = true

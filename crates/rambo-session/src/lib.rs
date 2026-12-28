@@ -1,0 +1,381 @@
+//! Append-only JSONL session trees (Pi-inspired). Each entry points at its
+//! parent; the active leaf defines the branch that becomes model context.
+
+use chrono::Utc;
+use rambo_ai::Message;
+use serde::{Deserialize, Serialize};
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+pub const SESSION_VERSION: u32 = 3;
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SessionHeader {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub version: u32,
+    pub id: String,
+    pub timestamp: String,
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Entry {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub timestamp: String,
+    #[serde(flatten)]
+    pub kind: EntryKind,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EntryKind {
+    Message { message: Message },
+    ModelChange { provider: String, model_id: String },
+    ThinkingLevelChange { thinking_level: String },
+    Compaction {
+        summary: String,
+        first_kept_entry_id: String,
+        tokens_before: u64,
+    },
+    BranchSummary { from_id: String, summary: String },
+    ContextEdit { target_id: String, replacement: Option<String> },
+    Label { target_id: String, label: Option<String> },
+    SessionInfo { name: String },
+    Custom { custom_type: String, data: serde_json::Value },
+    CustomMessage {
+        custom_type: String,
+        content: String,
+        #[serde(default)]
+        display: bool,
+    },
+    Usage {
+        kind: String,
+        provider: String,
+        model: String,
+        input_tokens: u64,
+        output_tokens: u64,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("session error: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+pub struct Session {
+    pub header: SessionHeader,
+    pub path: Option<PathBuf>,
+    pub entries: Vec<Entry>,
+    pub leaf: Option<String>,
+}
+
+impl Session {
+    pub fn create_in_memory(cwd: impl Into<String>) -> Self {
+        let header = SessionHeader {
+            kind: "session".into(),
+            version: SESSION_VERSION,
+            id: Uuid::new_v4().to_string(),
+            timestamp: Utc::now().to_rfc3339(),
+            cwd: cwd.into(),
+            parent_session: None,
+        };
+        Self {
+            header,
+            path: None,
+            entries: Vec::new(),
+            leaf: None,
+        }
+    }
+
+    /// Create a persistent session file under `dir`.
+    pub fn create(dir: &Path, cwd: &Path) -> Result<Self, SessionError> {
+        fs::create_dir_all(dir)?;
+        let id = Uuid::new_v4().to_string();
+        let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        let path = dir.join(format!("{ts}_{}.jsonl", &id[..8]));
+        let mut s = Self::create_in_memory(cwd.to_string_lossy().to_string());
+        s.header.id = id;
+        s.path = Some(path);
+        s.persist_header()?;
+        Ok(s)
+    }
+
+    pub fn open(path: &Path) -> Result<Self, SessionError> {
+        let file = fs::File::open(path)?;
+        let reader = BufReader::new(file);
+        let mut lines = reader.lines();
+        let first = lines.next().ok_or_else(|| {
+            SessionError::Json(serde_json::Error::io(std::io::Error::other("empty")))
+        })??;
+        let header: SessionHeader = serde_json::from_str(&first)?;
+        let mut entries = Vec::new();
+        for line in lines {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            entries.push(serde_json::from_str::<Entry>(&line)?);
+        }
+        let leaf = entries.last().map(|e| e.id.clone());
+        Ok(Self {
+            header,
+            path: Some(path.to_path_buf()),
+            entries,
+            leaf,
+        })
+    }
+
+    fn persist_header(&self) -> Result<(), SessionError> {
+        if let Some(p) = &self.path {
+            if let Some(parent) = p.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut f = OpenOptions::new().create(true).append(true).open(p)?;
+            writeln!(f, "{}", serde_json::to_string(&self.header)?)?;
+        }
+        Ok(())
+    }
+
+    /// Append a new entry as a child of the current leaf and make it the leaf.
+    pub fn append(&mut self, kind: EntryKind) -> Result<Entry, SessionError> {
+        let entry = Entry {
+            id: Uuid::new_v4().simple().to_string()[..8].to_string(),
+            parent_id: self.leaf.clone(),
+            timestamp: Utc::now().to_rfc3339(),
+            kind,
+        };
+        if let Some(p) = &self.path {
+            let mut f = OpenOptions::new().create(true).append(true).open(p)?;
+            writeln!(f, "{}", serde_json::to_string(&entry)?)?;
+        }
+        self.leaf = Some(entry.id.clone());
+        self.entries.push(entry.clone());
+        Ok(entry)
+    }
+
+    pub fn append_message(&mut self, message: Message) -> Result<Entry, SessionError> {
+        self.append(EntryKind::Message { message })
+    }
+
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.id == id)
+    }
+
+    /// Path from root to the given leaf (or current leaf).
+    pub fn path_to(&self, leaf: Option<&str>) -> Vec<&Entry> {
+        let mut target = leaf.map(str::to_string).or_else(|| self.leaf.clone());
+        let mut out = Vec::new();
+        let mut guard = 0;
+        while let Some(id) = target {
+            guard += 1;
+            if guard > self.entries.len() + 1 {
+                break;
+            }
+            let Some(e) = self.entry(&id) else { break };
+            out.push(e);
+            target = e.parent_id.clone();
+        }
+        out.reverse();
+        out
+    }
+
+    /// Navigate to an existing entry (creates a branch on the next append).
+    pub fn set_leaf(&mut self, id: &str) -> bool {
+        if self.entry(id).is_some() {
+            self.leaf = Some(id.to_string());
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Build the model-visible message list for the active branch, honoring
+    /// the latest compaction entry (summary replaces older messages).
+    pub fn context_messages(&self) -> Vec<Message> {
+        let path = self.path_to(None);
+        let last_compaction = path
+            .iter()
+            .rposition(|e| matches!(e.kind, EntryKind::Compaction { .. }));
+        let mut out = Vec::new();
+        if let Some(ci) = last_compaction {
+            let c = path[ci];
+            if let EntryKind::Compaction {
+                summary,
+                first_kept_entry_id,
+                ..
+            } = &c.kind
+            {
+                let keep_idx = path
+                    .iter()
+                    .position(|e| e.id == *first_kept_entry_id)
+                    .unwrap_or(ci + 1);
+                out.push(Message::User {
+                    content: format!("[Compaction summary of earlier conversation]\n{summary}"),
+                });
+                for (idx, e) in path.iter().enumerate() {
+                    if idx == ci || idx < keep_idx {
+                        continue;
+                    }
+                    push_context_entry(e, &mut out);
+                }
+                return out;
+            }
+        }
+        for e in path {
+            push_context_entry(e, &mut out);
+        }
+        out
+    }
+
+    pub fn title(&self) -> String {
+        for e in self.path_to(None) {
+            match &e.kind {
+                EntryKind::SessionInfo { name } => return name.clone(),
+                EntryKind::Message {
+                    message: Message::User { content },
+                } => return content.chars().take(60).collect(),
+                _ => {}
+            }
+        }
+        "New session".into()
+    }
+
+    /// Fork the active branch into a new session at `path`.
+    pub fn fork(&self, path: &Path) -> Result<Self, SessionError> {
+        let mut child = Self::create_in_memory(self.header.cwd.clone());
+        child.header.parent_session = self.path.as_ref().map(|p| p.to_string_lossy().to_string());
+        child.path = Some(path.to_path_buf());
+        child.persist_header()?;
+        for e in self.path_to(None) {
+            child.append(e.kind.clone())?;
+        }
+        Ok(child)
+    }
+}
+
+fn push_context_entry(e: &Entry, out: &mut Vec<Message>) {
+    match &e.kind {
+        EntryKind::Message { message } => out.push(message.clone()),
+        EntryKind::CustomMessage {
+            content,
+            custom_type,
+            ..
+        } => out.push(Message::User {
+            content: format!("[{custom_type}] {content}"),
+        }),
+        EntryKind::BranchSummary { summary, .. } => out.push(Message::User {
+            content: format!("[Branch summary]\n{summary}"),
+        }),
+        _ => {}
+    }
+}
+
+/// Directory for sessions of a cwd under the data dir (Pi-style sanitized path).
+pub fn session_dir(data_dir: &Path, cwd: &Path) -> PathBuf {
+    let s = cwd.to_string_lossy();
+    let cleaned: String = s
+        .trim_start_matches('/')
+        .chars()
+        .map(|c| if c == '/' || c == '\\' || c == ':' { '-' } else { c })
+        .collect();
+    data_dir.join("sessions").join(format!("--{cleaned}--"))
+}
+
+pub fn list_sessions(data_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let dir = session_dir(data_dir, cwd);
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().map(|x| x == "jsonl").unwrap_or(false))
+        .collect();
+    out.sort();
+    out.reverse();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_branch_and_context() {
+        let mut s = Session::create_in_memory("/tmp/p");
+        let a = s
+            .append_message(Message::User { content: "hello".into() })
+            .unwrap();
+        let b = s
+            .append_message(Message::Assistant {
+                content: "hi".into(),
+                tool_calls: vec![],
+            })
+            .unwrap();
+        assert_eq!(s.context_messages().len(), 2);
+        s.set_leaf(&a.id);
+        s.append_message(Message::User {
+            content: "branch".into(),
+        })
+        .unwrap();
+        assert_eq!(s.context_messages().len(), 2);
+        assert_eq!(s.entries.len(), 3);
+        s.set_leaf(&b.id);
+        assert_eq!(s.context_messages().len(), 2);
+    }
+
+    #[test]
+    fn compaction_replaces_old_messages() {
+        let mut s = Session::create_in_memory("/tmp/p");
+        s.append_message(Message::User { content: "u1".into() })
+            .unwrap();
+        let keep = s
+            .append_message(Message::Assistant {
+                content: "a1".into(),
+                tool_calls: vec![],
+            })
+            .unwrap();
+        s.append(EntryKind::Compaction {
+            summary: "we talked".into(),
+            first_kept_entry_id: keep.id.clone(),
+            tokens_before: 100,
+        })
+        .unwrap();
+        s.append_message(Message::User { content: "u2".into() })
+            .unwrap();
+        let ctx = s.context_messages();
+        assert_eq!(ctx.len(), 3);
+        match &ctx[0] {
+            Message::User { content } => assert!(content.contains("we talked")),
+            _ => panic!(),
+        }
+        assert!(matches!(&ctx[2], Message::User { content } if content == "u2"));
+    }
+
+    #[test]
+    fn roundtrip_file() {
+        let dir = std::env::temp_dir().join(format!("rambo-sess-{}", Uuid::new_v4()));
+        let mut s = Session::create(&dir, Path::new("/tmp/p")).unwrap();
+        s.append_message(Message::User { content: "persist".into() })
+            .unwrap();
+        let path = s.path.clone().unwrap();
+        let loaded = Session::open(&path).unwrap();
+        assert_eq!(loaded.context_messages().len(), 1);
+        assert_eq!(loaded.leaf, s.leaf);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn session_dir_sanitizes() {
+        let d = session_dir(Path::new("/data"), Path::new("/home/u/proj"));
+        assert!(d.ends_with("--home-u-proj--"));
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "rambo-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rambo"
+path = "src/main.rs"
