@@ -205,44 +205,87 @@ impl RamboApp {
     }
 
     pub(crate) fn render_changes(&mut self, cx: &mut Context<Self>) -> Div {
-        // Same tinted per-file hunks as the Review pane (was a --stat dump).
         let files = crate::project::changed_files(&self.project);
-        let mut diff_col = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().text_xs().text_color(rgb(MUTED)).child("DIFF vs HEAD"));
+        let count = files.len();
+        let mut cards = div().flex().flex_col().gap_3();
         if files.is_empty() {
-            diff_col = diff_col.child(
-                div().text_color(rgb(MUTED)).child("No changes. Working tree clean (or not a git repository)."),
+            cards = cards.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .py_12()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(PANEL))
+                    .child(div().text_color(rgb(TEXT)).font_weight(gpui::FontWeight::MEDIUM).child("Working tree clean"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child("Files modified by the agent or editor appear here with a per-file diff vs HEAD."),
+                    ),
+            );
+        } else {
+            for rel in &files {
+                cards = cards.child(crate::diff::render_diff_card(&self.project, rel, 120));
+            }
+            cards = cards.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("Snapshots are taken before every turn · diffs include staged and unstaged changes vs HEAD"),
             );
         }
-        for rel in &files {
-            diff_col = diff_col.child(div().mt_2().child(SharedString::from(rel.clone())));
-            let dlines = crate::panes::file_diff_lines(&self.project, rel);
-            if dlines.is_empty() {
-                diff_col = diff_col.child(
-                    div().text_xs().text_color(rgb(MUTED)).child("(untracked or binary — no diff)"),
-                );
-            }
-            for line in dlines.into_iter().take(120) {
-                diff_col = diff_col.child(diff_line_div(&line));
-            }
-        }
-        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
-            .child(div().flex().flex_row().gap_2().items_center()
-                .child(page_title("Changes"))
-                .child(btn("refresh-changes", "Refresh", YELLOW)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.refresh_changes();
-                        this.status = "Changes refreshed".into();
-                        cx.notify();
-                    })))
-                .child(btn("undo-turn", format!("Undo last turn ({})", self.snapshot_count), RED)
-                    .on_click(cx.listener(|this, _, _, cx| this.undo_last_snapshot(cx)))))
-            .child(div().text_color(rgb(MUTED)).text_xs().child("Snapshots are taken before every turn · per-file diff vs HEAD"))
-            .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                .child(diff_col))
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .h_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .h(px(44.))
+                    .px_4()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .child(page_title("Changes"))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!("{count} files changed")))
+                    .child(div().flex_1())
+                    .child(
+                        btn("refresh-changes", "Refresh", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                            this.refresh_changes();
+                            this.status = "Changes refreshed".into();
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        btn(
+                            "undo-turn",
+                            format!("Undo last turn ({})", self.snapshot_count),
+                            if self.snapshot_count > 0 { RED } else { PANEL2 },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.undo_last_snapshot(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("scroll-pane")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .py_4()
+                    .child(div().w_full().max_w(px(1000.)).flex().flex_col().gap_3().child(cards)),
+            )
     }
 
     pub(crate) fn render_system(&mut self) -> Div {

@@ -10,25 +10,6 @@ use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedStrin
 use rambo_host::default_project;
 use rambo_session::list_projects;
 use std::path::Path;
-use std::process::Command;
-
-/// Unified-diff lines for one changed file vs HEAD (includes staged +
-/// unstaged; empty for untracked files, which git diff does not show).
-pub(crate) fn file_diff_lines(project: &Path, rel: &str) -> Vec<String> {
-    let Ok(o) = Command::new("git")
-        .args(["-C", &project.to_string_lossy(), "diff", "HEAD", "--", rel])
-        .output()
-    else {
-        return Vec::new();
-    };
-    if !o.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .map(|l| l.chars().take(180).collect())
-        .collect()
-}
 
 impl RamboApp {
     pub(crate) fn render_review_pane(&mut self, cx: &mut Context<Self>) -> Div {
@@ -86,28 +67,42 @@ impl RamboApp {
 
     fn render_review_files(&mut self, cx: &mut Context<Self>) -> Div {
         let files = changed_files(&self.project);
-        let diff_files = files.clone();
-        let mut col = div().flex().flex_col().gap_2().p_3().flex_1().h_full();
+        let mut col = div().flex().flex_col().gap_3().p_3().flex_1().h_full();
         col = col.child(
-            div().flex().flex_row().gap_2().items_center()
-                .child(page_title("Changes"))
-                .child(div().text_xs().text_color(rgb(MUTED)).child(format!("{} files · {} snapshots", files.len(), self.snapshot_count)))
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .items_center()
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Changes"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(format!("{} files · {} snapshots", files.len(), self.snapshot_count)),
+                )
                 .child(div().flex_1())
-                .child(btn("rev-accept-all", "Accept all", GREEN).on_click(cx.listener(|this, _, _, cx| {
-                    let _ = this.snapshots.snapshot("accepted");
-                    this.snapshot_count = this.snapshots.list().len();
-                    this.status = "Checkpoint saved (accepted current changes)".into();
-                    cx.notify();
-                }))),
+                .child(
+                    btn("rev-accept-all", "Accept all", GREEN).on_click(cx.listener(|this, _, _, cx| {
+                        let _ = this.snapshots.snapshot("accepted");
+                        this.snapshot_count = this.snapshots.list().len();
+                        this.status = "Checkpoint saved (accepted current changes)".into();
+                        cx.notify();
+                    })),
+                ),
         );
         if files.is_empty() {
             col = col.child(
-                div().text_color(rgb(MUTED)).child(
-                    "No changes yet. Files the agent edits appear here with per-file Accept / Revert.",
-                ),
+                div()
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(PANEL2))
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("No changes yet. Files the agent edits appear here with per-file Accept / Revert."),
             );
         }
-        for rel in files {
+        for rel in &files {
             let rel_accept = rel.clone();
             let rel_revert = rel.clone();
             let row = div()
@@ -120,7 +115,17 @@ impl RamboApp {
                 .py_1()
                 .rounded_md()
                 .bg(rgb(PANEL2))
-                .child(div().flex_1().child(SharedString::from(rel.clone())))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family("monospace")
+                        .text_xs()
+                        .text_color(rgb(TEXT))
+                        .child(SharedString::from(rel.clone())),
+                )
                 .child(
                     btn(ElementId::from(SharedString::from(format!("rev-accept-{rel}"))), "Accept", GREEN)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -152,54 +157,86 @@ impl RamboApp {
         }
         col = col.child(
             div().flex().flex_row().child(
-                btn("rev-undo-turn", format!("Undo last turn ({})", self.snapshot_count), RED)
-                    .on_click(cx.listener(|this, _, _, cx| this.undo_last_snapshot(cx))),
+                btn(
+                    "rev-undo-turn",
+                    format!("Undo last turn ({})", self.snapshot_count),
+                    if self.snapshot_count > 0 { RED } else { PANEL2 },
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.undo_last_snapshot(cx))),
             ),
         );
-        // Real diff hunks vs HEAD, tinted +/- lines (Codex review style),
-        // replacing the old --stat text dump.
-        let mut diff_box = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().text_xs().text_color(rgb(MUTED)).child("DIFF vs HEAD"));
-        if diff_files.is_empty() {
-            diff_box = diff_box.child(div().text_xs().text_color(rgb(MUTED)).child("No changes."));
-        }
-        for rel in &diff_files {
-            diff_box = diff_box.child(div().mt_2().child(SharedString::from(rel.clone())));
-            let dlines = file_diff_lines(&self.project, rel);
-            if dlines.is_empty() {
-                diff_box = diff_box.child(
-                    div().text_xs().text_color(rgb(MUTED)).child("(untracked or binary — no diff)"),
-                );
-            }
-            for line in dlines.into_iter().take(80) {
-                diff_box = diff_box.child(diff_line_div(&line));
+        let mut diff_box = div().flex().flex_col().gap_2();
+        if files.is_empty() {
+            diff_box = diff_box.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .py_8()
+                    .child(div().text_xs().text_color(rgb(MUTED)).child("No changes vs HEAD"))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child("Edits appear here as a compact diff.")),
+            );
+        } else {
+            for rel in &files {
+                diff_box = diff_box.child(crate::diff::render_diff_card(&self.project, rel, 80));
             }
         }
         col.child(
-            div().id("rev-scroll").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
+            div()
+                .id("rev-scroll")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .overflow_y_scroll()
                 .child(diff_box),
         )
     }
 
     fn render_review_terminal(&mut self, cx: &mut Context<Self>) -> Div {
-        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .flex_1()
+            .h_full()
             .child(
-                div().flex().flex_row().gap_2().items_center()
-                    .child(page_title("Terminal"))
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Terminal"))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child("project shell"))
                     .child(div().flex_1())
-                    .child(btn("rev-open-terminal", "Open page", ACCENT).on_click(cx.listener(|this, _, _, cx| {
-                        this.page = Page::Terminal;
-                        cx.notify();
-                    }))),
+                    .child(
+                        btn("rev-open-terminal", "Open page", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                            this.page = Page::Terminal;
+                            cx.notify();
+                        })),
+                    ),
             )
             .child(
-                div().id("rev-term-scroll").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
+                div()
+                    .id("rev-term-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(crate::terminal::TERM_BG))
+                    .border_1()
+                    .border_color(rgb(BORDER))
                     .child(div().flex().flex_col().children(self.vt_rows.iter().map(vt_line))),
             )
-            .child(div().text_color(rgb(MUTED)).child("Live output from the project shell. Full terminal with input is its own page (rail: Terminal)."))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("Live project shell output. Open the Terminal page to type commands."),
+            )
     }
 
     /// Full reasoning trace for the thinking item clicked in the
@@ -213,26 +250,48 @@ impl RamboApp {
                 Item::Thinking { text, done } => Some((text.clone(), *done)),
                 _ => None,
             });
-        let mut col = div().flex().flex_col().gap_2().p_3().flex_1().h_full();
+        let mut col = div().flex().flex_col().gap_3().p_3().flex_1().h_full();
         match selected {
             Some((text, done)) => {
                 col = col
                     .child(
-                        div().flex().flex_row().gap_2().items_center()
-                            .child(page_title("Thinking"))
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .items_center()
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Thinking"))
                             .child(div().text_xs().text_color(rgb(MUTED)).child(if done { "complete" } else { "streaming…" })),
                     )
                     .child(
-                        div().id("rev-thinking-scroll").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                            .child(div().text_color(rgb(MUTED)).child(lines(&text, 600))),
+                        div()
+                            .id("rev-thinking-scroll")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .p_3()
+                            .rounded_md()
+                            .bg(rgb(DARK))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .text_color(rgb(MUTED))
+                            .child(lines(&text, 600)),
                     )
                     .child(div().text_xs().text_color(rgb(MUTED)).child("Click another Thinking row in chat to switch traces."));
             }
             None => {
                 col = col.child(
-                    div().text_color(rgb(MUTED)).child(
-                        "No thinking selected — click a Thinking row in the transcript to read its reasoning here.",
-                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .py_10()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child("No thinking selected")
+                        .child("Click a Thinking row in the transcript to read its reasoning here."),
                 );
             }
         }

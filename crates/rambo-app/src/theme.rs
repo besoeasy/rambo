@@ -196,8 +196,9 @@ pub(crate) fn diff_line_div(line: &str) -> Div {
         (MUTED, 0x0d1015)
     };
     div()
-        .px_1()
-        .rounded_md()
+        .w_full()
+        .px_3()
+        .py(px(1.))
         .bg(rgb(bg))
         .font_family("monospace")
         .text_xs()

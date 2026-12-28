@@ -1,4 +1,5 @@
 mod actions;
+mod diff;
 mod files;
 mod gates;
 mod highlight;
