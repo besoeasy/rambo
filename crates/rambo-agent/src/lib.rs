@@ -425,12 +425,10 @@ impl Agent {
     fn maybe_compact(&mut self, tx: Option<&UnboundedSender<AgentEvent>>) {
         let before = estimate_tokens(&self.messages);
         if before < self.compact_after_tokens {
-            // Still elide old tool results to keep context lean.
-            let elided = elide_tool_results(&mut self.messages, self.keep_recent_tool_results);
-            if elided > 0 {
-                let after = estimate_tokens(&self.messages);
-                Self::emit(tx, AgentEvent::Compacted { before_tokens: before, after_tokens: after });
-            }
+            // Rolling hygiene: keep old tool outputs bounded. This happens
+            // every turn as results age out, so it is silent — only a
+            // threshold compaction is a transcript event worth reporting.
+            elide_tool_results(&mut self.messages, self.keep_recent_tool_results);
             return;
         }
         let after = compact_messages(&mut self.messages, self.keep_recent_tool_results);
@@ -671,6 +669,52 @@ mod tests {
         assert_eq!(n, 2);
         match &msgs[1] { Message::Tool { content, .. } => assert!(content.starts_with("[elided:")), _ => panic!() }
         match &msgs[3] { Message::Tool { content, .. } => assert_eq!(content, "zzzzzzzzzz"), _ => panic!() }
+    }
+
+    #[test]
+    fn elision_below_threshold_is_silent() {
+        let provider = Arc::new(FakeProvider {
+            script: std::sync::Mutex::new(VecDeque::new()),
+        });
+        let mut agent = Agent::new(provider, "mock", "sys");
+        agent.keep_recent_tool_results = 1;
+        agent.messages = vec![
+            Message::User { content: "u".into() },
+            Message::Tool { tool_call_id: "1".into(), name: "bash".into(), content: "x".repeat(2000), is_error: false },
+            Message::Tool { tool_call_id: "2".into(), name: "bash".into(), content: "y".repeat(2000), is_error: false },
+            Message::Tool { tool_call_id: "3".into(), name: "bash".into(), content: "z".repeat(10), is_error: false },
+        ];
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        agent.maybe_compact(Some(&tx));
+        assert!(matches!(&agent.messages[1], Message::Tool { content, .. } if content.starts_with("[elided:")));
+        assert!(rx.try_recv().is_err(), "rolling elision must not emit a Compacted notice");
+    }
+
+    #[test]
+    fn threshold_compaction_emits_positive_counts() {
+        let provider = Arc::new(FakeProvider {
+            script: std::sync::Mutex::new(VecDeque::new()),
+        });
+        let mut agent = Agent::new(provider, "mock", "sys");
+        agent.compact_after_tokens = 100;
+        let mut msgs = Vec::new();
+        for i in 0..14 {
+            if i % 2 == 0 {
+                msgs.push(Message::User { content: format!("user {i} {}", "a".repeat(6000)) });
+            } else {
+                msgs.push(Message::Assistant { content: format!("assistant {i} {}", "b".repeat(6000)), tool_calls: vec![] });
+            }
+        }
+        agent.messages = msgs;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        agent.maybe_compact(Some(&tx));
+        match rx.try_recv().unwrap() {
+            AgentEvent::Compacted { before_tokens, after_tokens } => {
+                assert!(before_tokens > 0);
+                assert!(after_tokens < before_tokens);
+            }
+            other => panic!("expected Compacted, got {other:?}"),
+        }
     }
 
     struct VerifyFailOnce(std::sync::atomic::AtomicBool);
