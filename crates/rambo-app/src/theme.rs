@@ -1,3 +1,4 @@
+use crate::icons::icon;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, FontWeight, InteractiveElement, SharedString, Stateful, div, px, rgb};
 
@@ -45,8 +46,14 @@ pub(crate) fn tab_btn(id: &'static str, label: &'static str, active: bool) -> St
         .child(label)
 }
 
-/// Icon-rail page button (Variant C shell).
-pub(crate) fn rail_btn(id: &'static str, label: &'static str, active: bool) -> Stateful<Div> {
+/// Icon-rail page button (Variant C shell): embedded SVG icon,
+/// optional accent dot badge (e.g. uncommitted changes on Diff).
+pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], active: bool, badge: bool) -> Stateful<Div> {
+    let color = if active { TEXT } else { MUTED };
+    let mut inner = div().flex().items_center().gap_1().child(icon(data, color, 19.));
+    if badge {
+        inner = inner.child(div().w(px(6.)).h(px(6.)).rounded_md().bg(rgb(ACCENT)));
+    }
     div()
         .id(id)
         .w(px(40.))
@@ -56,10 +63,8 @@ pub(crate) fn rail_btn(id: &'static str, label: &'static str, active: bool) -> S
         .justify_center()
         .rounded_md()
         .cursor_pointer()
-        .text_xs()
-        .text_color(rgb(if active { TEXT } else { MUTED }))
         .bg(rgb(if active { HOVER } else { PANEL }))
-        .child(label)
+        .child(inner)
 }
 
 /// Small bordered pill used in the composer status row.

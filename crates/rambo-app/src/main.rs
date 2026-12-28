@@ -1,5 +1,6 @@
 mod actions;
 mod gates;
+mod icons;
 mod panes;
 mod project;
 mod render;

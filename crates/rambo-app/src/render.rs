@@ -1,3 +1,4 @@
+use crate::icons::*;
 use crate::theme::*;
 use crate::{Item, Page, RamboApp};
 use gpui::prelude::*;
@@ -27,12 +28,12 @@ impl RamboApp {
                 .child(label(if *streaming { "RAMBO …" } else { "RAMBO" }, GREEN))
                 .child(lines(text, 200)),
             Item::Tool { id, name, args, output, running, error } => {
-                let (icon, icon_color) = if *running {
-                    ("●", YELLOW)
+                let (icon_data, icon_color) = if *running {
+                    (ICON_LOADER, YELLOW)
                 } else if *error {
-                    ("✗", RED)
+                    (ICON_X, RED)
                 } else {
-                    ("✓", GREEN)
+                    (ICON_CHECK, GREEN)
                 };
                 let expanded = self.expanded_tools.contains(id);
                 let summary = output
@@ -55,10 +56,10 @@ impl RamboApp {
                             .flex_row()
                             .gap_2()
                             .items_center()
-                            .child(div().text_color(rgb(icon_color)).child(icon))
+                            .child(icon(icon_data, icon_color, 14.))
                             .child(SharedString::from(name.clone()))
                             .child(div().flex_1().text_color(rgb(MUTED)).child(summary))
-                            .child(div().text_color(rgb(MUTED)).child(if expanded { "▾" } else { "▸" }))
+                            .child(icon(if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, MUTED, 14.))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.expanded_tools.contains(&toggle_id) {
                                     this.expanded_tools.remove(&toggle_id);
@@ -200,11 +201,14 @@ impl RamboApp {
             .child(div().flex_1())
             .child(div().text_color(rgb(MUTED)).text_xs().child(self.status.clone()));
         col.child(
+            // flex_col (not row): the list must size to its content height
+            // so overflow_y_scroll has something to scroll. A row wrapper
+            // stretched it to the viewport height and scrolling died.
             div()
                 .id("scroll-chat")
                 .flex()
-                .flex_row()
-                .justify_center()
+                .flex_col()
+                .items_center()
                 .flex_1()
                 .overflow_y_scroll()
                 .child(tlist),
@@ -239,14 +243,14 @@ impl RamboApp {
         let dirty = !self.changes_text.is_empty()
             && !self.changes_text.contains("(clean")
             && !self.changes_text.starts_with("Not a git");
-        let items: [(Page, &'static str, &'static str); 7] = [
-            (Page::Chat, "nav-chat", "chat"),
-            (Page::Files, "nav-files", "files"),
-            (Page::Terminal, "nav-terminal", ">_"),
-            (Page::Changes, "nav-changes", "diff"),
-            (Page::System, "nav-system", "sys"),
-            (Page::Tools, "nav-tools", "tools"),
-            (Page::Settings, "nav-settings", "gear"),
+        let items: [(Page, &'static str, &'static [u8]); 7] = [
+            (Page::Chat, "nav-chat", ICON_CHAT),
+            (Page::Files, "nav-files", ICON_FOLDER),
+            (Page::Terminal, "nav-terminal", ICON_TERMINAL),
+            (Page::Changes, "nav-changes", ICON_DIFF),
+            (Page::System, "nav-system", ICON_ACTIVITY),
+            (Page::Tools, "nav-tools", ICON_WRENCH),
+            (Page::Settings, "nav-settings", ICON_SETTINGS),
         ];
         let mut rail = div()
             .flex()
@@ -267,13 +271,13 @@ impl RamboApp {
                     .mb_2()
                     .child("RM"),
             );
-        for (page, id, label) in items {
+        for (page, id, data) in items {
             if page == Page::Settings {
                 rail = rail.child(div().flex_1());
             }
-            let label = if page == Page::Changes && dirty { "diff●" } else { label };
+            let badge = page == Page::Changes && dirty;
             rail = rail.child(
-                rail_btn(id, label, self.page == page).on_click(cx.listener(move |this, _, _, cx| {
+                rail_btn(id, data, self.page == page, badge).on_click(cx.listener(move |this, _, _, cx| {
                     this.page = page;
                     if page == Page::Changes {
                         this.refresh_changes();
