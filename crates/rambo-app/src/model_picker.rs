@@ -180,12 +180,12 @@ impl RamboApp {
     pub(crate) fn render_model_picker(&mut self, cx: &mut Context<Self>) -> Div {
         let items = self.filtered_models();
         let selected = if items.is_empty() { 0 } else { self.model_sel.min(items.len() - 1) };
-        let mut list = div().id("model-list").flex().flex_col().gap_1().max_h(px(360.)).overflow_y_scroll();
+        let mut list = div().id("model-list").flex().flex_col().gap(px(2.)).max_h(px(380.)).overflow_y_scroll();
         if self.models_loading {
-            list = list.child(div().px_2().py_2().text_color(rgb(MUTED)).child("Fetching models from provider…"));
+            list = list.child(div().px_2().py_6().text_center().text_xs().text_color(rgb(MUTED)).child("Fetching models from provider…"));
         } else if items.is_empty() {
             list = list.child(
-                div().px_2().py_2().text_color(rgb(MUTED)).child(if self.models.is_empty() {
+                div().px_2().py_6().text_center().text_xs().text_color(rgb(MUTED)).child(if self.models.is_empty() {
                     "No cached models — Ctrl+R refreshes from the provider."
                 } else {
                     "No matching models."
@@ -212,9 +212,9 @@ impl RamboApp {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_model(click_id.clone(), window, cx);
                     }))
-                    .child(div().w(px(14.)).text_color(rgb(ACCENT)).child(if is_current { "●" } else { "" }))
-                    .child(div().flex_1().text_color(rgb(if is_sel { TEXT } else { MUTED })).child(id.clone()))
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(if is_current { "current" } else { "" })),
+                    .child(div().w(px(10.)).text_color(rgb(ACCENT)).child(if is_current { "●" } else { "" }))
+                    .child(div().flex_1().font_family("monospace").text_xs().text_color(rgb(if is_sel || is_current { TEXT } else { MUTED })).child(id.clone()))
+                    .child(div().text_xs().text_color(rgb(ACCENT)).child(if is_current { "current" } else { "" })),
             );
         }
         div()
@@ -222,8 +222,8 @@ impl RamboApp {
             .flex_col()
             .gap_2()
             .p_3()
-            .w(px(560.))
-            .rounded_md()
+            .w(px(580.))
+            .rounded_lg()
             .bg(rgb(PANEL))
             .border_1()
             .border_color(rgb(BORDER_HI))
@@ -233,7 +233,7 @@ impl RamboApp {
                     .flex_row()
                     .gap_2()
                     .items_center()
-                    .child(div().flex().flex_row().child(page_title("Model")))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Models"))
                     .child(div().text_xs().text_color(rgb(MUTED)).child(truncate(&self.host.settings.resolve_base_url(), 44)))
                     .child(div().flex_1())
                     .child(btn("model-refresh", if self.models_loading { "Refreshing…" } else { "Refresh" }, PANEL2)
@@ -247,12 +247,12 @@ impl RamboApp {
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                         window.focus(&this.model_picker_focus, cx);
                     }))
-                    .px_2()
-                    .py_1()
+                    .px_3()
+                    .py_2()
                     .rounded_md()
                     .bg(rgb(DARK))
                     .border_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(BORDER_HI))
                     .child(if self.model_query.is_empty() {
                         div().text_color(rgb(MUTED)).child(format!("Filter models… (current: {})", self.host.settings.model))
                     } else {

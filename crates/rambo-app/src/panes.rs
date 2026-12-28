@@ -302,39 +302,73 @@ impl RamboApp {
     /// switches project context when it belongs to another project.
     pub(crate) fn render_session_picker(&mut self, cx: &mut Context<Self>) -> Div {
         let projects = list_projects(&self.host.paths.root);
-        let mut col = div().id("sess-picker-scroll").flex().flex_col().gap_1().max_h(px(300.)).overflow_y_scroll();
+        let mut col = div().id("sess-picker-scroll").flex().flex_col().gap_1().max_h(px(320.)).overflow_y_scroll();
         col = col.child(
-            div().flex().flex_row().gap_2().items_center()
-                .child(label("SESSIONS BY PROJECT", ACCENT))
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .items_center()
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Sessions"))
+                .child(div().text_xs().text_color(rgb(MUTED)).child("grouped by project"))
                 .child(div().flex_1())
-                .child(btn("sess-new", "New session", GREEN).on_click(cx.listener(|this, _, _, cx| {
-                    this.new_session(cx);
-                })))
-                .child(btn("sess-close", "Close", PANEL2).on_click(cx.listener(|this, _, _, cx| {
-                    this.show_sessions = false;
-                    cx.notify();
-                }))),
+                .child(
+                    btn("sess-new", "New session", ACCENT).on_click(cx.listener(|this, _, _, cx| {
+                        this.new_session(cx);
+                    })),
+                )
+                .child(
+                    btn("sess-close", "Close", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                        this.show_sessions = false;
+                        cx.notify();
+                    })),
+                ),
         );
         if projects.is_empty() {
-            col = col.child(div().text_color(rgb(MUTED)).child(format!(
-                "No sessions yet — sending a message creates one under {}.",
-                self.project.display()
-            )));
+            col = col.child(
+                div().text_xs().text_color(rgb(MUTED)).child(format!(
+                    "No sessions yet — sending a message creates one under {}.",
+                    self.project.display()
+                )),
+            );
         }
         let current = self.project.clone();
         let active_path = self.session.path.clone();
         for (proj, sessions) in projects {
             let badge = if proj == default_project() {
-                " · default project"
+                Some(("default", MUTED))
             } else if proj == current {
-                " · current"
+                Some(("current", ACCENT))
             } else {
-                ""
+                None
             };
-            col = col.child(
-                div().text_color(rgb(TEXT)).font_weight(gpui::FontWeight::BOLD).mt_2()
-                    .child(format!("{}{}", proj.display(), badge)),
-            );
+            let mut head = div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .items_center()
+                .mt_2()
+                .px_1()
+                .child(
+                    div()
+                        .font_family("monospace")
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(truncate(&proj.display().to_string(), 46)),
+                );
+            if let Some((label, color)) = badge {
+                head = head.child(
+                    div()
+                        .px_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .text_xs()
+                        .text_color(rgb(color))
+                        .child(label),
+                );
+            }
+            col = col.child(head);
             for s in sessions.into_iter().take(100) {
                 let name = s
                     .file_name()
@@ -348,24 +382,31 @@ impl RamboApp {
                     div()
                         .flex()
                         .flex_row()
-                        .gap_1()
+                        .gap_2()
                         .items_center()
                         .child(
                             div()
                                 .id(ElementId::from(SharedString::from(format!("sess-{name}"))))
                                 .cursor_pointer()
                                 .flex_1()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
-                                .bg(rgb(if is_active { PANEL } else { PANEL2 }))
-                                .hover(|s| s.bg(rgb(HOVER)))
-                                .text_color(rgb(if is_active { ACCENT } else { TEXT }))
+                                .bg(rgb(if is_active { PANEL2 } else { PANEL }))
+                                .border_1()
+                                .border_color(rgb(if is_active { BORDER_HI } else { BORDER }))
+                                .hover(|s| s.bg(rgb(PANEL2)))
+                                .text_color(rgb(if is_active { TEXT } else { 0xb8c0cf }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.show_sessions = false;
                                     this.open_session(spath.clone(), cx);
                                 }))
-                                .child(format!("{}  {}", if is_active { "●" } else { "○" }, name)),
+                                .child(div().w(px(8.)).text_color(rgb(if is_active { ACCENT } else { MUTED })).child(if is_active { "●" } else { "○" }))
+                                .child(div().flex_1().font_family("monospace").text_xs().child(SharedString::from(truncate(&name, 44)))),
                         )
                         .child(
                             btn(ElementId::from(SharedString::from(format!("sess-del-{name}"))), "×", PANEL2)

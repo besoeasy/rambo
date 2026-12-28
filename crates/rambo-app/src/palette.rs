@@ -292,9 +292,9 @@ impl RamboApp {
     pub(crate) fn render_palette(&mut self, cx: &mut Context<Self>) -> Div {
         let items = self.palette_items();
         let selected = if items.is_empty() { 0 } else { self.palette_sel.min(items.len() - 1) };
-        let mut list = div().id("palette-list").flex().flex_col().gap_1().max_h(px(360.)).overflow_y_scroll();
+        let mut list = div().id("palette-list").flex().flex_col().gap(px(2.)).max_h(px(380.)).overflow_y_scroll();
         if items.is_empty() {
-            list = list.child(div().px_2().py_2().text_color(rgb(MUTED)).child("No matches"));
+            list = list.child(div().px_2().py_6().text_center().text_xs().text_color(rgb(MUTED)).child("No matches"));
         }
         for (i, item) in items.iter().enumerate() {
             let is_sel = i == selected;
@@ -318,8 +318,8 @@ impl RamboApp {
                         this.show_palette = false;
                         this.execute_palette_item(click_item.clone(), window, cx);
                     }))
-                    .child(div().flex_1().text_color(rgb(if is_sel { TEXT } else { MUTED })).child(label))
-                    .child(div().text_xs().text_color(rgb(ACCENT)).child(kind)),
+                    .child(div().flex_1().text_color(rgb(TEXT)).child(label))
+                    .child(div().text_xs().text_color(rgb(if is_sel { ACCENT } else { MUTED })).child(kind)),
             );
         }
         div()
@@ -328,10 +328,25 @@ impl RamboApp {
             .gap_2()
             .p_3()
             .w(px(620.))
-            .rounded_md()
+            .rounded_lg()
             .bg(rgb(PANEL))
             .border_1()
             .border_color(rgb(BORDER_HI))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(if self.palette_files_only {
+                        "Jump to file"
+                    } else {
+                        "Command palette"
+                    }))
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(if self.palette_files_only { "Ctrl+P" } else { "Ctrl+K" })),
+            )
             .child(
                 div()
                     .id("palette-input")
@@ -340,12 +355,12 @@ impl RamboApp {
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                         window.focus(&this.palette_focus, cx);
                     }))
-                    .px_2()
-                    .py_1()
+                    .px_3()
+                    .py_2()
                     .rounded_md()
                     .bg(rgb(DARK))
                     .border_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(BORDER_HI))
                     .child(if self.palette_query.is_empty() {
                         div().text_color(rgb(MUTED)).child(if self.palette_files_only {
                             "Search files…"
