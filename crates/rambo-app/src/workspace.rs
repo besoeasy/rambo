@@ -387,43 +387,154 @@ impl RamboApp {
     }
 
     pub(crate) fn render_tools(&mut self, cx: &mut Context<Self>) -> Div {
-        let inv = self.host.inventory.clone();
-        let mut list = div().flex().flex_col().gap_1();
-        for t in &inv {
-            let (badge, badge_color) = if t.bundled { ("bundled", ACCENT) } else { ("host", MUTED) };
-            list = list.child(
-                div().flex().flex_row().gap_2().items_center().px_2().py_1().rounded_md().bg(rgb(PANEL2))
-                    .child(div().w(px(150.)).child(t.name.clone()))
-                    .child(
-                        div().text_xs().text_color(rgb(badge_color)).border_1().border_color(rgb(BORDER))
-                            .rounded_md().px_1().child(badge),
-                    )
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(t.version.clone()))
-                    .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(t.path.clone())),
+        let mut inv = self.host.inventory.clone();
+        inv.sort_by(|a, b| a.name.cmp(&b.name));
+        let bundled: Vec<_> = inv.iter().filter(|t| t.bundled).cloned().collect();
+        let host: Vec<_> = inv.iter().filter(|t| !t.bundled).cloned().collect();
+        let total = inv.len();
+
+        let mut bundled_rows = div().flex().flex_col();
+        if bundled.is_empty() {
+            bundled_rows = bundled_rows.child(div().text_xs().text_color(rgb(MUTED)).child("No bundled tools found."));
+        }
+        for t in &bundled {
+            bundled_rows = bundled_rows.child(tool_row(t));
+        }
+        let mut host_rows = div().flex().flex_col();
+        if host.is_empty() {
+            host_rows = host_rows.child(div().text_xs().text_color(rgb(MUTED)).child("No host tools detected yet."));
+        }
+        for t in &host {
+            host_rows = host_rows.child(tool_row(t));
+        }
+
+        let agent_tools: Vec<String> = self.tools.iter().map(|t| t.def().name).collect();
+        let mut chips = div().flex().flex_row().flex_wrap().gap_2();
+        for name in &agent_tools {
+            chips = chips.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(PANEL2))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .font_family("monospace")
+                    .text_xs()
+                    .text_color(rgb(TEXT))
+                    .child(name.clone()),
             );
         }
-        let agent_tools: Vec<String> = self.tools.iter().map(|t| t.def().name).collect();
-        let list = list.child(
-            div().mt_2().text_color(rgb(MUTED)).text_xs()
-                .child(format!("Agent tools ({}): {}", agent_tools.len(), agent_tools.join(", "))),
-        );
-        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
-            .child(div().flex().flex_row().gap_2().items_center()
-                .child(page_title("Tools"))
-                .child(div().text_color(rgb(MUTED)).child(format!("{} available on this computer", inv.len())))
-                .child(div().flex_1())
-                .child(btn("rescan-tools", "Rescan", YELLOW)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.host.rescan_inventory();
-                        this.status = "Host tools rescanned".into();
-                        cx.notify();
-                    }))))
-            .child(div().text_color(rgb(MUTED)).text_xs().child("Bundled: rg fd jq yq curl aria2c ffmpeg sqlite3 zstd bat pandoc python3 · others host-detected"))
-            .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().child(list))
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .h_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(44.))
+                    .px_4()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .child(page_title("Tools"))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!("{total} available")))
+                    .child(div().flex_1())
+                    .child(
+                        btn("rescan-tools", "Rescan", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                            this.host.rescan_inventory();
+                            this.status = "Host tools rescanned".into();
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("scroll-pane")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .py_4()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(1000.))
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED))
+                                    .child("Bundled binaries ship inside the AppImage · host tools are detected from PATH"),
+                            )
+                            .child(system_card(
+                                "Bundled toolbox",
+                                &format!("{} binaries bundled in the AppImage.", bundled.len()),
+                                bundled_rows,
+                            ))
+                            .child(system_card(
+                                "Host tools",
+                                &format!("{} tools detected on this computer.", host.len()),
+                                host_rows,
+                            ))
+                            .child(system_card(
+                                "Agent tools",
+                                &format!("{} tool definitions exposed to the model.", agent_tools.len()),
+                                div().flex().flex_row().child(chips),
+                            )),
+                    ),
+            )
     }
 }
 
-fn system_card(title: &'static str, description: &'static str, body: Div) -> Div {
+fn tool_row(t: &rambo_tools::system::HostTool) -> Div {
+    let color = if t.bundled { ACCENT } else { MUTED };
+    div()
+        .flex()
+        .flex_row()
+        .gap_3()
+        .items_center()
+        .px_2()
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(PANEL2))
+        .child(div().w(px(120.)).font_family("monospace").text_xs().text_color(rgb(TEXT)).child(t.name.clone()))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(color))
+                .px_1()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(BORDER))
+                .child(if t.bundled { "bundled" } else { "host" }),
+        )
+        .child(
+            div()
+                .w(px(200.))
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(truncate(&t.version.replace('\n', " "), 34)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .font_family("monospace")
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(truncate(&t.path, 70)),
+        )
+}
+
+fn system_card(title: &'static str, description: &str, body: Div) -> Div {
     div()
         .flex()
         .flex_col()
@@ -439,7 +550,7 @@ fn system_card(title: &'static str, description: &'static str, body: Div) -> Div
                 .flex_col()
                 .gap_1()
                 .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
-                .child(div().text_xs().text_color(rgb(MUTED)).child(description)),
+                .child(div().text_xs().text_color(rgb(MUTED)).child(description.to_string())),
         )
         .child(body)
 }
