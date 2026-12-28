@@ -40,6 +40,21 @@ if [ "$PULL" = "1" ]; then
 fi
 
 # --- Toolchain preflight -----------------------------------------------------
+sys_libs_hint() {
+  [ -r /etc/os-release ] && . /etc/os-release 2>/dev/null || true
+  case "${ID:-} ${ID_LIKE:-}" in
+    *debian*|*ubuntu*|*linuxmint*)
+      echo "sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libfontconfig-dev libfreetype-dev" ;;
+    *fedora*|*rhel*|*centos*|*rocky*|*alma*)
+      echo "sudo dnf install -y gcc pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libX11-devel fontconfig-devel freetype-devel" ;;
+    *arch*|*manjaro*)
+      echo "sudo pacman -S base-devel pkgconf libxkbcommon wayland libx11 fontconfig freetype2" ;;
+    *opensuse*|*sles*)
+      echo "sudo zypper install -y gcc pkg-config libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libX11-devel fontconfig-devel freetype-devel" ;;
+    *)
+      echo "install gcc + pkg-config and the xkbcommon/xkbcommon-x11/wayland/X11/fontconfig/freetype -dev (or -devel) system packages" ;;
+  esac
+}
 export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v cargo >/dev/null 2>&1; then
   echo "error: cargo not found in PATH — install Rust 1.85+ first: https://rustup.rs" >&2
@@ -48,16 +63,28 @@ fi
 for tool in python3 curl; do
   command -v "$tool" >/dev/null 2>&1 || {
     echo "error: $tool not found in PATH (needed to fetch bundled tools/appimagetool)" >&2
-    echo "  Debian/Ubuntu: sudo apt-get install -y python3 curl build-essential pkg-config \\" >&2
-    echo "                 libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \\" >&2
-    echo "                 libx11-dev libfontconfig-dev" >&2
+    echo "  install tools + system libs with: $(sys_libs_hint)" >&2
     exit 1
   }
 done
 if ! command -v cc >/dev/null 2>&1; then
   echo "error: no C linker (cc) in PATH — release binary cannot link" >&2
-  echo "  Debian/Ubuntu: sudo apt-get install -y build-essential pkg-config libxkbcommon-dev \\" >&2
-  echo "                 libxkbcommon-x11-dev libwayland-dev libx11-dev libfontconfig-dev" >&2
+  echo "  install compiler + system libs with: $(sys_libs_hint)" >&2
+  exit 1
+fi
+# GPUI links -lxkbcommon/-lxkbcommon-x11: the -dev symlinks/.pc files must
+# exist. Runtime libs alone fail at link time ("unable to find library
+# -lxkbcommon") — catch that here, before the long release compile.
+missing=""
+if ! command -v pkg-config >/dev/null 2>&1; then
+  missing=" pkg-config"
+else
+  pkg-config --exists xkbcommon || missing="$missing xkbcommon"
+  pkg-config --exists xkbcommon-x11 || missing="$missing xkbcommon-x11"
+fi
+if [ -n "$missing" ]; then
+  echo "error: missing system libraries:$missing — GPUI binary cannot link (-lxkbcommon)" >&2
+  echo "  install compiler + system libs with: $(sys_libs_hint)" >&2
   exit 1
 fi
 
