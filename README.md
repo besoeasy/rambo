@@ -46,8 +46,8 @@ OpenChamber), and decision log.
 
 ## Build
 
-Requirements: Linux, Rust 1.85+ (edition 2024), `libxkbcommon` + X11/Wayland
-runtime. Build:
+Requirements: Linux with a **Wayland** session (X11-only sessions are not
+supported), Rust 1.85+ (edition 2024), `libxkbcommon` runtime. Build:
 
 ```bash
 cargo test                      # offline unit tests (mock provider)

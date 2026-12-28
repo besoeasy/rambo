@@ -140,7 +140,7 @@ Linux-only; desktop integration is left to AppImageLauncher/Gear Lever
 | 3 | Audience | Power users (devs, sysadmins, homelab, technical creators) — *not* general consumers |
 | 4 | Form factor | **GUI only**, no chat CLI product (internal print/JSON/RPC retained for subagents/tests) |
 | 5 | GUI stack | **GPUI** (gpui.rs, Zed's Rust GPU UI framework) — pure Rust, no webview |
-| 6 | OS | **Linux only** (Wayland + X11) |
+| 6 | OS | **Linux only, Wayland only** (amended 2026-12-28: X11 backend dropped — no `-lxkbcommon-x11`/libxcb link deps, smaller binary/AppImage, one session test matrix; X11-only sessions unsupported. CI smoke uses headless cage/wlroots, which provides `wl_seat`) |
 | 7 | Distribution | **AppImage only**, static/native Rust binary (GPUI), AppDir built with appimagetool (see §12) |
 | 8 | Architectures | **x86_64 + aarch64, both in v1** |
 | 9 | Desktop integration | Left to AppImageLauncher/Gear Lever; `.desktop`+icon ship in AppDir |
@@ -296,7 +296,7 @@ Remaining (next steps):
 
 - Evaluate `gpui-component` 1.1.0 (pins `gpui =0.3.0`, as we do) for real
   inputs/text editing, dialogs, scrollbars, syntax highlighting — spike
-  in `/tmp` first, check Wayland/X11 features + AppImage size.
+  in `/tmp` first, check Wayland features + AppImage size.
 - Markdown rendering for assistant text; syntax-highlighted editor/diffs.
 - Keyboard page jumps (`Ctrl+1…7`, `Ctrl+K` palette) and focus handling.
 - Reasoning/approval composer pills (approval maps to permission rules;
@@ -495,7 +495,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 - **Investigation pathway:** answer/act with evidence — collect state,
   propose change as dry-run diff, validate, apply, verify, rollback on
   failure; every step in the transcript + audit log.
-- **Desktop-native:** Wayland/X11 clipboard (`wl-copy`/`xclip`), screenshots
+- **Desktop-native:** Wayland clipboard (`wl-copy`; `xclip` only via XWayland), screenshots
   (grim/scrot/portal), D-Bus notifications, `$EDITOR`/`xdg-open` hand-offs,
   single-instance lock (`~/.rambo/rambo.lock` flock).
 
@@ -504,7 +504,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 ## 12. Packaging and distribution (AppImage only)
 
 - **Tool:** plain AppDir + `appimagetool` (GPUI has no WebKit/webview to
-  bundle — the binary links host graphics stack: Vulkan/Wayland/X11).
+  bundle — the binary links host graphics stack: Vulkan/Wayland).
   Static/dynamic deps resolved with linuxdeploy or a curated exclude list
   (no display-stack over-bundling); smoke test on Arch/Fedora/Ubuntu.
 - **Build env:** Ubuntu 22.04 containers (glibc 2.35 baseline) per arch;
@@ -519,7 +519,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
   `appimage-update` if present, else opens the release page. No framework updater. Release assets: `Rambo-<version>-<arch>.AppImage` + `.zsync` +
   `SHA256SUMS`. GPG signing later.
 - **Fallbacks:** no-FUSE ⇒ `--appimage-extract-and-run` (documented).
-  Smoke test each build by extracting and launching under Xvfb.
+  Smoke test each build by extracting and launching under headless cage (wlroots, `WLR_BACKENDS=headless`).
 
 ---
 
@@ -551,7 +551,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 | Risk | Mitigation |
 |---|---|
 | Scope (GUI + core + 30 tools + plugins) | Phased plan; Phase 1 ships a usable agent; toolbox grows via `tools.lock` |
-| GPUI binary links host graphics stack (Wayland/X11/Vulkan) | exclude display-stack libs from AppDir; test matrix Arch/Fedora/Ubuntu × Wayland/X11 |
+| GPUI binary links host graphics stack (Wayland/Vulkan) | exclude display-stack libs from AppDir; test matrix Arch/Fedora/Ubuntu × Wayland (CI smoke: headless cage, `WLR_BACKENDS=headless`) |
 | AppImage size | 12 curated tools (~150 MB); zsync deltas |
 | aarch64 tool availability (aria2/curl…) | Source builds in arm64 containers; per-tool sha256 gate in `tools.lock` |
 | GPL/AGPL bundled tools (pandoc, Ghostscript) | License notices in AppDir + GUI; ffmpeg LGPL build chosen |

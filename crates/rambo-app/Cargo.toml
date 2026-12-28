@@ -9,8 +9,10 @@ name = "rambo"
 path = "src/main.rs"
 
 [dependencies]
-gpui = { version = "0.3.0", features = ["wayland", "x11"] }
-gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+# Wayland only (decision #6 amended 2026-12-28): no X11 backend, so the
+# binary does not link -lxkbcommon-x11/libxcb display stack at all.
+gpui = { version = "0.3.0", features = ["wayland"] }
+gpui_platform = { version = "0.3.0", features = ["wayland"] }
 rambo-ai = { path = "../rambo-ai" }
 rambo-agent = { path = "../rambo-agent" }
 rambo-session = { path = "../rambo-session" }
