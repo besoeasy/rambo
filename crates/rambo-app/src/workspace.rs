@@ -14,8 +14,8 @@ impl RamboApp {
             let (cw, ch) = cell_size(window);
             self.term_metrics = (cw, ch);
             let vp = window.viewport_size();
-            let avail_w = (f32::from(vp.width) - 64. - 32.).max(160.);
-            let avail_h = (f32::from(vp.height) - 170.).max(120.);
+            let avail_w = (f32::from(vp.width) - 64. - 24.).max(160.);
+            let avail_h = (f32::from(vp.height) - 116.).max(120.);
             let cols = ((avail_w / cw) as usize).clamp(20, 400);
             let rows = ((avail_h / ch) as usize).clamp(5, 200);
             if self.term_size != Some((cols, rows)) {
@@ -25,24 +25,46 @@ impl RamboApp {
                 }
             }
         }
-        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
-            .child(div().flex().flex_row().gap_2().items_center().h(px(28.))
-                .child(page_title("Terminal"))
-                .child(div().text_color(rgb(MUTED)).child(shell))
-                .child(btn("term-attach", "Attach output to chat", YELLOW)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let tail: String = out_for_attach.chars().rev().take(3000).collect::<String>().chars().rev().collect();
-                        let current = this.chat_state.read(cx).value().to_string();
-                        let mut next = String::new();
-                        if !current.is_empty() {
-                            next.push_str(&current);
-                            next.push('\n');
-                        }
-                        next.push_str("Terminal output:\n");
-                        next.push_str(&tail);
-                        this.chat_state.update(cx, |state, cx| state.set_value(next, window, cx));
-                        cx.notify();
-                    }))))
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .h_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .h(px(44.))
+                    .px_4()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .child(page_title("Terminal"))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(shell))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child("Click grid to focus · scroll for history · Ctrl+Shift+C copies"),
+                    )
+                    .child(
+                        btn("term-attach", "Attach to chat", PANEL2).on_click(cx.listener(move |this, _, window, cx| {
+                            let tail: String = out_for_attach.chars().rev().take(3000).collect::<String>().chars().rev().collect();
+                            let current = this.chat_state.read(cx).value().to_string();
+                            let mut next = String::new();
+                            if !current.is_empty() {
+                                next.push_str(&current);
+                                next.push('\n');
+                            }
+                            next.push_str("Terminal output:\n");
+                            next.push_str(&tail);
+                            this.chat_state.update(cx, |state, cx| state.set_value(next, window, cx));
+                            cx.notify();
+                        })),
+                    ),
+            )
             .child(
                 div()
                     .id("term-grid")
@@ -51,9 +73,9 @@ impl RamboApp {
                     .flex_col()
                     .flex_1()
                     .overflow_y_scroll()
-                    .p_2()
-                    .rounded_md()
-                    .bg(rgb(DARK))
+                    .px_3()
+                    .py_3()
+                    .bg(rgb(crate::terminal::TERM_BG))
                     .cursor_text()
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_term_mouse_down))
                     .on_mouse_move(cx.listener(Self::on_term_mouse_move))
@@ -68,9 +90,25 @@ impl RamboApp {
                     .on_key_down(cx.listener(Self::on_terminal_key))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                         window.focus(&this.terminal_focus, cx);
+                        cx.notify();
                     }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if self.terminal_focus.is_focused(window) { ACCENT } else { BORDER }))
-                    .child(format!("$ {}▌", self.terminal_input)),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_2()
+                    .bg(rgb(PANEL))
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .child(div().font_family("monospace").text_color(rgb(ACCENT)).child("$"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_family("monospace")
+                            .text_color(rgb(TEXT))
+                            .child(format!("{}▌", self.terminal_input)),
+                    ),
             )
     }
 
@@ -95,10 +133,10 @@ impl RamboApp {
     }
 
     fn term_cell_at(&self, pos: gpui::Point<gpui::Pixels>) -> CellPos {
-        // Grid origin in window coords: rail 64 + page pad 12 + grid pad 8;
-        // header 28 + page pad 12 + gap 8 + grid pad 8.
+        // Grid origin in window coords: rail 64 + grid pad 12;
+        // header 44 + grid pad 12.
         let (cw, ch) = self.term_metrics;
-        let col = ((f32::from(pos.x) - 84.) / cw.max(1.)).max(0.) as usize;
+        let col = ((f32::from(pos.x) - 76.) / cw.max(1.)).max(0.) as usize;
         let row = ((f32::from(pos.y) - 56.) / ch.max(1.)).max(0.) as usize;
         let max_row = self.vt_rows.len().saturating_sub(1);
         CellPos { row: row.min(max_row), col }
