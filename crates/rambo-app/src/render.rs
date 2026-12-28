@@ -196,7 +196,10 @@ impl RamboApp {
             )
             .child(pill(
                 "pill-tokens",
-                format!("{} in / {} out", self.usage_total.input_tokens, self.usage_total.output_tokens),
+                format!(
+                    "ctx {} · Σ{} in / {} out",
+                    self.last_input_tokens, self.usage_total.input_tokens, self.usage_total.output_tokens
+                ),
             ))
             .child(div().flex_1())
             .child(div().text_color(rgb(MUTED)).text_xs().child(self.status.clone()));

@@ -102,6 +102,9 @@ pub struct RamboApp {
     pub snapshot_count: usize,
     pub steer_tx: Option<mpsc::UnboundedSender<String>>,
     pub usage_total: Usage,
+    /// Prompt tokens of the most recent model request (context size),
+    /// as opposed to usage_total which sums billed tokens over all turns.
+    pub last_input_tokens: u64,
 }
 
 impl RamboApp {
@@ -145,6 +148,7 @@ impl RamboApp {
         let session = open_or_create_session(&project, &host.paths.root);
         let sessions = list_sessions(&host.paths.root, &project);
         let transcript = transcript_from_session(&session);
+        let (usage_total, last_input_tokens) = actions::usage_totals(&session);
 
         let (terminal, terminal_output) = match spawn_shell(&project) {
             Ok(t) => {
@@ -202,7 +206,8 @@ impl RamboApp {
             snapshots,
             snapshot_count,
             steer_tx: None,
-            usage_total: Usage::default(),
+            usage_total,
+            last_input_tokens,
         };
         window.focus(&app.chat_focus, cx);
 
@@ -349,10 +354,21 @@ impl RamboApp {
             }
             AgentEvent::InstallRequested { .. } => {}
             AgentEvent::TurnEnd { usage } => {
+                self.last_input_tokens = usage.input_tokens;
                 self.usage_total.input_tokens += usage.input_tokens;
                 self.usage_total.output_tokens += usage.output_tokens;
+                // Persist per-turn usage so totals survive restarts and
+                // project/session switches (replayed by usage_totals).
+                let _ = self.session.append(rambo_session::EntryKind::Usage {
+                    kind: "turn".into(),
+                    provider: String::new(),
+                    model: self.host.settings.model.clone(),
+                    input_tokens: usage.input_tokens,
+                    output_tokens: usage.output_tokens,
+                });
                 self.status = format!(
-                    "Working… (tokens in {} / out {})",
+                    "Working… · ctx {} · Σ{} in / {} out",
+                    self.last_input_tokens,
                     self.usage_total.input_tokens, self.usage_total.output_tokens
                 );
             }
@@ -396,7 +412,8 @@ impl RamboApp {
                 self.refresh_files();
                 self.refresh_changes();
                 self.status = format!(
-                    "Done · tokens in {} / out {}",
+                    "Done · ctx {} · Σ{} in / {} out",
+                    self.last_input_tokens,
                     self.usage_total.input_tokens, self.usage_total.output_tokens
                 );
             }

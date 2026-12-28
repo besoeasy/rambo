@@ -129,6 +129,8 @@ impl RamboApp {
         match Session::create(&dir, &self.project) {
             Ok(s) => {
                 self.session = s;
+                self.usage_total = Default::default();
+                self.last_input_tokens = 0;
                 self.sessions = list_sessions(&self.host.paths.root, &self.project);
                 self.transcript.clear();
                 self.current_prompt = None;
@@ -152,6 +154,9 @@ impl RamboApp {
                 }
                 self.session = s;
                 self.transcript = transcript_from_session(&self.session);
+                let (total, last) = crate::actions::usage_totals(&self.session);
+                self.usage_total = total;
+                self.last_input_tokens = last;
                 self.sessions = list_sessions(&self.host.paths.root, &self.project);
                 self.status = format!(
                     "Opened {}",
@@ -188,6 +193,9 @@ impl RamboApp {
         self.session = open_or_create_session(&project, &root);
         self.sessions = list_sessions(&root, &project);
         self.transcript = transcript_from_session(&self.session);
+        let (total, last) = crate::actions::usage_totals(&self.session);
+        self.usage_total = total;
+        self.last_input_tokens = last;
         self.chat_input.clear();
         self.current_prompt = None;
         self.files = list_project_files(&project);

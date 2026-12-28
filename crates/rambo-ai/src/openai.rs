@@ -98,6 +98,9 @@ impl OpenAiProvider {
             "model": req.model,
             "messages": messages,
             "stream": true,
+            // Without this, OpenAI-compatible servers omit `usage` from
+            // streamed responses and token counts stay zero forever.
+            "stream_options": {"include_usage": true},
         });
         if !req.tools.is_empty() {
             let tools: Vec<Value> = req
@@ -192,10 +195,12 @@ impl Provider for OpenAiProvider {
                         usage.input_tokens = u
                             .get("prompt_tokens")
                             .and_then(Value::as_u64)
+                            .or_else(|| u.get("input_tokens").and_then(Value::as_u64))
                             .unwrap_or(usage.input_tokens);
                         usage.output_tokens = u
                             .get("completion_tokens")
                             .and_then(Value::as_u64)
+                            .or_else(|| u.get("output_tokens").and_then(Value::as_u64))
                             .unwrap_or(usage.output_tokens);
                     }
                     let Some(choice) = v.pointer("/choices/0") else {

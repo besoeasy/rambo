@@ -1,7 +1,8 @@
 use crate::{Item, RamboApp};
 use gpui::{ClipboardItem, Context, KeyDownEvent, Window};
 use rambo_host::permissions::Decision;
-use rambo_session::Session;
+use rambo_ai::Usage;
+use rambo_session::{EntryKind, Session};
 
 impl RamboApp {
     pub fn answer_permission(&mut self, decision: Decision, cx: &mut Context<Self>) {
@@ -258,6 +259,21 @@ pub fn list_project_files(project: &std::path::Path) -> Vec<String> {
     }
     walk(project, project, &mut out);
     out
+}
+
+/// (Billed totals, last request's input/context size) replayed from the
+/// persisted per-turn Usage entries in a session file.
+pub fn usage_totals(session: &Session) -> (Usage, u64) {
+    let mut total = Usage::default();
+    let mut last_input = 0u64;
+    for e in &session.entries {
+        if let EntryKind::Usage { input_tokens, output_tokens, .. } = &e.kind {
+            total.input_tokens += *input_tokens;
+            total.output_tokens += *output_tokens;
+            last_input = *input_tokens;
+        }
+    }
+    (total, last_input)
 }
 
 pub fn transcript_from_session(session: &Session) -> Vec<Item> {

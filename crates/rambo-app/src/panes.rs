@@ -232,10 +232,11 @@ impl RamboApp {
 
     pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> Div {
         let stats = format!(
-            "tools loaded: {}\nhost inventory: {}\nsnapshots: {}\ntokens in {} / out {}\npermissions rules: {}\nstatus: {}",
+            "tools loaded: {}\nhost inventory: {}\nsnapshots: {}\ncontext (last request): {}\nbilled Σ in {} / Σ out {}\npermissions rules: {}\nstatus: {}",
             self.tools.len(),
             self.host.inventory.len(),
             self.snapshot_count,
+            self.last_input_tokens,
             self.usage_total.input_tokens,
             self.usage_total.output_tokens,
             self.host.settings.permissions.len(),
