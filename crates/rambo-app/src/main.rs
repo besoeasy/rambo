@@ -576,6 +576,7 @@ fn main() {
     let project_for_closure = project.clone();
 
     application().run(move |cx: &mut App| {
+        gpui_component::init(cx);
         let bounds = Bounds::centered(None, size(px(1460.), px(900.)), cx);
         cx.open_window(
             WindowOptions {
@@ -584,7 +585,8 @@ fn main() {
             },
             move |window, cx| {
                 let host = host_slot.take().expect("host");
-                cx.new(|cx| RamboApp::new(window, cx, host, project_for_closure.clone()))
+                let view = cx.new(|cx| RamboApp::new(window, cx, host, project_for_closure.clone()));
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
             },
         )
         .detach();

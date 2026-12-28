@@ -26,7 +26,17 @@ impl RamboApp {
                 .gap_1()
                 .pl_3()
                 .child(div().text_xs().text_color(rgb(MUTED)).child(if *streaming { "Rambo …" } else { "Rambo" }))
-                .child(lines(text, 200)),
+                .child(if *streaming {
+                    // Plain while streaming (cheap, no reparse churn);
+                    // completed answers render as Markdown (GFM via
+                    // gpui-component TextView — spike-verified).
+                    lines(text, 200)
+                } else {
+                    div().child(gpui_component::text::TextView::markdown(
+                        SharedString::from(format!("md-{idx}")),
+                        SharedString::from(text.clone()),
+                    ))
+                }),
             Item::Thinking { text, done } => {
                 // Minimised by default; clicking opens the full trace in
                 // the side pane's Thinking tab.

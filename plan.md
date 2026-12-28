@@ -309,13 +309,20 @@ Shipped:
   prompt inspector with token estimate. Remaining: `instructions`
   globs in settings, point-of-use tool-result hints, model
   capability profiles.
+- Chat Markdown via `gpui-component` 1.1.0 `TextView` (spike-verified:
+  same standalone GPUI 0.3.0, Wayland-only linkage intact, 38 MB
+  stripped spike binary). Completed assistant messages render GFM
+  (headings/lists/tasks/tables/blockquotes/code blocks); streaming
+  stays plain until complete. Code fences are uncoloured in v1 (the
+  compat `TextView` exposes no highlighter hook; follow-up via
+  `gpui-base` TextView + our syntect closure). App wrapped in
+  `gpui_component::Root` with `gpui_component::init`.
 
 Remaining (next steps):
 
-- Evaluate `gpui-component` 1.1.0 (pins `gpui =0.3.0`, as we do) for real
-  inputs/text editing, dialogs, scrollbars, syntax highlighting — spike
-  in `/tmp` first, check Wayland features + AppImage size.
-- Markdown rendering for assistant text; syntax-highlighted editor/diffs.
+- Evaluate `gpui-component` 1.1.0 for real inputs/text editing, dialogs,
+  scrollbars — spike done 2026-12-28 (see shipped below); inputs/dialogs
+  adoption still open.
 - Keyboard page jumps (`Ctrl+1…7`, `Ctrl+K` palette) and focus handling.
 - Reasoning/approval composer pills (approval maps to permission rules;
   reasoning needs a settings field), per-hunk accept/reject in Review.
