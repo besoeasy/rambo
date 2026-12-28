@@ -1,1 +1,219 @@
+//! Rambo host: paths, settings, permissions, trust, skills, prompt, plugins, MCP.
 
+pub mod config;
+pub mod mcp;
+pub mod permissions;
+pub mod plugins;
+pub mod prompt;
+pub mod skills;
+
+use config::{Paths, Settings, TrustStore};
+use rambo_agent::{Agent, Tool, ToolContext};
+use rambo_ai::Provider;
+use rambo_tools::system::{HostTool, scan_host_tools};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub struct Host {
+    pub paths: Paths,
+    pub settings: Settings,
+    pub trust: TrustStore,
+    pub ctx: ToolContext,
+    pub tools: Vec<Arc<dyn Tool>>,
+    pub inventory: Vec<HostTool>,
+    pub skills: Vec<skills::Skill>,
+    pub diagnostics: Vec<String>,
+}
+
+pub fn bundled_bin_dirs() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Ok(p) = std::env::var("RAMBO_BUNDLED_BIN") {
+        for part in p.split(':') {
+            if !part.is_empty() {
+                v.push(PathBuf::from(part));
+            }
+        }
+    }
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    if let Some(a) = appdir {
+        let p = a.join("usr/lib/rambo/bin");
+        if p.is_dir() {
+            v.push(p);
+        }
+    }
+    for p in ["/usr/lib/rambo/bin", "/opt/rambo/bin"] {
+        let p = PathBuf::from(p);
+        if p.is_dir() {
+            v.push(p);
+        }
+    }
+    v
+}
+
+pub fn bundled_python() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("RAMBO_PYTHON") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(a) = std::env::var_os("APPDIR") {
+        let p = PathBuf::from(a).join("usr/lib/rambo/python/bin/python3");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+impl Host {
+    /// Load configuration and discover tools for a project directory.
+    pub async fn load(paths: Paths, project: &Path, project_trusted: bool) -> Self {
+        let settings = Settings::load(&paths);
+        let trust = TrustStore::load(&paths);
+        let mut extra_bin = bundled_bin_dirs();
+        let tools_bin = paths.tools_bin_dir();
+        if tools_bin.is_dir() {
+            extra_bin.push(tools_bin);
+        }
+        let mut ctx = ToolContext::new(project);
+        ctx.extra_bin = extra_bin;
+        let mut tools = rambo_tools::default_tools();
+        let mut diagnostics = Vec::new();
+
+        let mut plugin_dirs: Vec<PathBuf> = vec![paths.plugins_dir()];
+        if project_trusted {
+            plugin_dirs.push(project.join(".rambo").join("plugins"));
+        }
+        let py = bundled_python();
+        let loaded = plugins::load_plugins(&plugin_dirs, py.as_deref()).await;
+        tools.extend(loaded.tools);
+        diagnostics.extend(loaded.diagnostics);
+
+        let mut mcp_paths: Vec<PathBuf> = vec![paths.root.join("mcp.json")];
+        if project_trusted {
+            mcp_paths.push(project.join(".rambo").join("mcp.json"));
+        }
+        let (mcp_tools, mcp_diag) = mcp::load_mcp_tools(&mcp_paths).await;
+        tools.extend(mcp_tools);
+        diagnostics.extend(mcp_diag);
+
+        let inventory = scan_host_tools(&ctx);
+        let skills = skills::load_skills(&paths.root, project, project_trusted);
+
+        Self {
+            paths,
+            settings,
+            trust,
+            ctx,
+            tools,
+            inventory,
+            skills,
+            diagnostics,
+        }
+    }
+
+    pub fn system_prompt(&self) -> String {
+        prompt::build_system_prompt(&self.ctx.cwd, &self.skills)
+    }
+
+    pub fn agent(&self, provider: Arc<dyn Provider>, model: impl Into<String>) -> Agent {
+        let prompt = self.system_prompt();
+        Agent::new(provider, model, prompt).with_tools(self.tools.clone())
+    }
+
+    pub fn rescan_inventory(&mut self) {
+        self.inventory = scan_host_tools(&self.ctx);
+    }
+
+    /// Append a permission decision to ~/.rambo/audit.jsonl.
+    pub fn audit(&self, line: &str) {
+        use std::io::Write;
+        let _ = std::fs::create_dir_all(&self.paths.root);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.paths.audit_file())
+        {
+            let ts = chrono_now();
+            let _ = writeln!(f, "{{\"ts\":\"{ts}\",\"event\":{}}}", serde_json::to_string(line).unwrap_or_default());
+        }
+    }
+}
+
+fn chrono_now() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    secs.to_string()
+}
+
+/// Default project directory when none is chosen: /tmp/besoeasy-rambo.
+pub fn default_project() -> PathBuf {
+    PathBuf::from("/tmp/besoeasy-rambo")
+}
+
+pub fn ensure_project(dir: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    Ok(std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_contains_core_rules() {
+        let p = prompt::build_system_prompt(Path::new("/tmp"), &[]);
+        assert!(p.contains("500 lines"));
+        assert!(p.contains("/tmp/"));
+        assert!(p.contains("install_tool"));
+    }
+
+    #[tokio::test]
+    async fn loads_plugin_tool() {
+        let root = std::env::temp_dir().join(format!("rambo-host-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let plugin = root.join("plugins").join("echo");
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(
+            plugin.join("rambo.toml"),
+            "name = \"echo\"\nversion = \"0.1.0\"\nprotocol = 1\nentry = \"plugin.py\"\ninterpreter = \"python3\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            plugin.join("plugin.py"),
+            r#"import sys, json
+for line in sys.stdin:
+    m = json.loads(line)
+    i = m.get("id")
+    meth = m.get("method")
+    if meth == "initialize":
+        r = {"protocol": 1}
+    elif meth == "tools/list":
+        r = {"tools": [{"name": "hi", "description": "say hi", "parameters": {"type": "object"}}]}
+    elif meth == "tools/call":
+        r = {"content": "hi " + m["params"]["arguments"].get("name", "world")}
+    else:
+        r = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}), flush=True)
+"#,
+        )
+        .unwrap();
+        let paths = Paths::with_root(&root);
+        let host = Host::load(paths, Path::new("/tmp"), false).await;
+        assert!(host.diagnostics.is_empty(), "{:?}", host.diagnostics);
+        let tool = host
+            .tools
+            .iter()
+            .find(|t| t.def().name == "echo/hi")
+            .expect("echo/hi registered");
+        let res = tool
+            .execute(&serde_json::json!({"name": "rambo"}), &host.ctx)
+            .await;
+        assert_eq!(res.content, "hi rambo");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

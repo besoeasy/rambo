@@ -3,3 +3,17 @@ name = "rambo-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+rambo-ai = { path = "../rambo-ai" }
+rambo-agent = { path = "../rambo-agent" }
+rambo-session = { path = "../rambo-session" }
+rambo-tools = { path = "../rambo-tools" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+dirs.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+globset.workspace = true
