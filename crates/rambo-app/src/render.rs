@@ -144,11 +144,36 @@ impl RamboApp {
                             })),
                     ),
             )
-            .child(label("SESSIONS", MUTED).mt_3())
+            .child(label("MODEL", MUTED).mt_2())
+            .child(
+                div().id("model-input").track_focus(&self.model_focus)
+                    .on_key_down(cx.listener(Self::on_model_key))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.model_focus, cx); }))
+                    .px_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                    .child(format!("{}▌", self.model_input)),
+            )
+            .child(label("BASE URL", MUTED))
+            .child(
+                div().id("base-input").track_focus(&self.base_focus)
+                    .on_key_down(cx.listener(Self::on_base_key))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.base_focus, cx); }))
+                    .px_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                    .child(format!("{}▌", self.base_input)),
+            )
+            .child(label("API KEY", MUTED))
+            .child(
+                div().id("key-input").track_focus(&self.key_focus)
+                    .on_key_down(cx.listener(Self::on_key_key))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.key_focus, cx); }))
+                    .px_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                    .child(format!("{}▌", if self.key_input.is_empty() { "" } else { "••••••••" })),
+            )
+            .child(btn("save-settings", "Save settings", GREEN)
+                .on_click(cx.listener(|this, _, _, cx| this.save_settings(cx))))
+            .child(label("SESSIONS", MUTED).mt_2())
             .child(div().id("scroll-list").flex().flex_col().flex_1().overflow_y_scroll().child(list))
             .child(
                 div().flex().flex_col().gap_1().mt_2().text_color(rgb(MUTED))
-                    .child(format!("model: {}", self.host.settings.model))
                     .child(format!("tools: {}  host: {}", self.tools.len(), self.host.inventory.len()))
                     .child(format!("status: {}", self.status)),
             )

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# AppRun for Rambo AppImage: sets up bundled tool + python paths and execs rambo.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export APPDIR="$HERE"
+export RAMBO_BUNDLED_BIN="$HERE/usr/lib/rambo/bin"
+export RAMBO_PYTHON="$HERE/usr/lib/rambo/python/bin/python3"
+export PATH="$RAMBO_BUNDLED_BIN:$PATH"
+# python-build-standalone and other relocatable layouts need their prefix first
+if [ -d "$HERE/usr/lib/rambo/python/bin" ]; then
+  export PATH="$PATH:$HERE/usr/lib/rambo/python/bin"
+fi
+exec "$HERE/usr/bin/rambo" "$@"

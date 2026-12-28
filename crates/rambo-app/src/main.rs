@@ -50,6 +50,12 @@ pub struct RamboApp {
     pub project: PathBuf,
     pub project_input: String,
     pub project_focus: FocusHandle,
+    pub model_input: String,
+    pub base_input: String,
+    pub key_input: String,
+    pub model_focus: FocusHandle,
+    pub base_focus: FocusHandle,
+    pub key_focus: FocusHandle,
     pub session: Session,
     pub sessions: Vec<PathBuf>,
     pub transcript: Vec<Item>,
@@ -86,6 +92,9 @@ impl RamboApp {
         let editor_focus = cx.focus_handle();
         let terminal_focus = cx.focus_handle();
         let project_focus = cx.focus_handle();
+        let model_focus = cx.focus_handle();
+        let base_focus = cx.focus_handle();
+        let key_focus = cx.focus_handle();
 
         let rules = host.settings.permissions.clone();
         let (perm_tx, mut perm_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
@@ -133,6 +142,12 @@ impl RamboApp {
             project: project.clone(),
             project_input: project.to_string_lossy().to_string(),
             project_focus,
+            model_input: host.settings.model.clone(),
+            base_input: host.settings.base_url.clone(),
+            key_input: host.settings.api_key.clone().unwrap_or_default(),
+            model_focus,
+            base_focus,
+            key_focus,
             session,
             sessions,
             transcript,
@@ -466,6 +481,30 @@ impl RamboApp {
 
     // ----- key handlers -----
 
+    pub fn on_model_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        key_edit(&mut self.model_input, ev);
+        cx.notify();
+    }
+    pub fn on_base_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        key_edit(&mut self.base_input, ev);
+        cx.notify();
+    }
+    pub fn on_key_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        key_edit(&mut self.key_input, ev);
+        cx.notify();
+    }
+
+    pub fn save_settings(&mut self, cx: &mut Context<Self>) {
+        self.host.settings.model = self.model_input.trim().to_string();
+        self.host.settings.base_url = self.base_input.trim().to_string();
+        self.host.settings.api_key = if self.key_input.trim().is_empty() { None } else { Some(self.key_input.trim().to_string()) };
+        match self.host.settings.save(&self.host.paths) {
+            Ok(_) => self.status = "Settings saved to ~/.rambo/settings.json".into(),
+            Err(e) => self.status = format!("Settings save failed: {e}"),
+        }
+        cx.notify();
+    }
+
     pub fn on_project_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if ks.key == "enter" {
@@ -534,6 +573,15 @@ impl RamboApp {
             }
         }
         cx.notify();
+    }
+}
+
+fn key_edit(input: &mut String, ev: &KeyDownEvent) {
+    let ks = &ev.keystroke;
+    if ks.key == "backspace" {
+        input.pop();
+    } else if !ks.modifiers.control && !ks.modifiers.alt {
+        push_key_char(input, ks);
     }
 }
 
