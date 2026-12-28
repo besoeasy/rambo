@@ -1,5 +1,5 @@
 use crate::util::{MAX_OUTPUT_BYTES, truncate};
-use rambo_agent::{Tool, ToolContext};
+use rambo_agent::ToolContext;
 use crate::coding_tools;
 use serde_json::json;
 use std::fs;

@@ -31,7 +31,7 @@ fn default_protocol() -> u32 {
 
 pub struct PluginClient {
     pub name: String,
-    child: Child,
+    _child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_id: u64,
@@ -66,7 +66,7 @@ impl PluginClient {
         let stdout = BufReader::new(child.stdout.take().ok_or("no stdout")?);
         let mut client = Self {
             name: manifest.name.clone(),
-            child,
+            _child: child,
             stdin,
             stdout,
             next_id: 1,
