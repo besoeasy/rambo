@@ -272,6 +272,7 @@ impl RamboApp {
             &project,
             self.host.trust.is_trusted(&project),
         );
+        self.host.invalidate_system_prompt();
         let root = self.host.paths.root.clone();
         self.session = open_or_create_session(&project, &root);
         self.sessions = list_sessions(&root, &project);

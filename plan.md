@@ -297,6 +297,16 @@ Shipped:
   writing (in-process registry + `<rambo_home>/locks/` lock files,
   token-verified release, dead-pid/120 s stale stealing) and release
   only after a 5-second minimum hold.
+- Layered prompt assembly (P0/P1): stable builtin core with explicit
+  precedence (harness safety > current request > project > global >
+  defaults) → global `~/.rambo/AGENTS.md` → project `AGENTS.md` chain
+  (first-name-wins per dir, nearest last) → skills → volatile
+  `<env>` block (date/project/git/podman) last for prefix-cache
+  stability. Base prompt cached per session (invalidated on project /
+  settings change; repo map stays fresh), viewable in Settings'
+  prompt inspector with token estimate. Remaining: `instructions`
+  globs in settings, nested-`AGENTS.md` mid-session discovery,
+  point-of-use tool-result hints, model capability profiles.
 
 Remaining (next steps):
 

@@ -359,7 +359,7 @@ impl RamboApp {
                     .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
                     .child(cursor_text(&self.project_input, self.project_cursor)),
             )
-            .child(btn("open-project", "Open project", ACCENT).on_click(cx.listener(|this, _, _, cx| this.open_project(cx))))
+            .child(div().flex().flex_row().child(btn("open-project", "Open project", ACCENT).on_click(cx.listener(|this, _, _, cx| this.open_project(cx)))))
             .child(label("MODEL", MUTED).mt_2())
             .child(
                 div().id("model-input").track_focus(&self.model_focus)
@@ -384,7 +384,36 @@ impl RamboApp {
                     .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
                     .child(cursor_text(if self.key_input.is_empty() { "" } else { "••••••••" }, self.key_cursor)),
             )
-            .child(btn("save-settings", "Save settings", GREEN).on_click(cx.listener(|this, _, _, cx| this.save_settings(cx))))
+            .child(div().flex().flex_row().child(btn("save-settings", "Save settings", GREEN).on_click(cx.listener(|this, _, _, cx| this.save_settings(cx)))))
+            .child(label("SYSTEM PROMPT", MUTED).mt_3())
+            .child(
+                div().flex().flex_row().child(
+                    btn(
+                        "view-prompt",
+                        if self.show_prompt { "Hide assembled prompt" } else { "View assembled prompt" },
+                        PANEL2,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_prompt = !this.show_prompt;
+                        cx.notify();
+                    })),
+                ),
+            )
+            .child(if self.show_prompt {
+                let prompt = self.host.system_prompt();
+                let est = (prompt.len() + 3) / 4;
+                div().flex().flex_col().gap_1()
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                        "~{est} tokens (chars/4) · {} chars · layers: core → global (~/.rambo/AGENTS.md) → project → skills → environment → repo map",
+                        prompt.len()
+                    )))
+                    .child(
+                        div().id("prompt-scroll").flex().flex_col().max_h(px(320.)).overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
+                            .child(div().font_family("monospace").text_xs().child(lines(&prompt, 500))),
+                    )
+            } else {
+                div()
+            })
             .child(label("STATISTICS", MUTED).mt_3())
             .child(div().id("settings-scroll").p_2().rounded_md().bg(rgb(DARK)).child(lines(&stats, 20)))
         )

@@ -102,6 +102,7 @@ impl RamboApp {
             Ok(_) => self.status = "Settings saved to ~/.rambo/settings.json".into(),
             Err(e) => self.status = format!("Settings save failed: {e}"),
         }
+        self.host.invalidate_system_prompt();
         cx.notify();
     }
 

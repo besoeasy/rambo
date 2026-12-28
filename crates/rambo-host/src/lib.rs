@@ -27,6 +27,9 @@ pub struct Host {
     pub skills: Vec<skills::Skill>,
     pub diagnostics: Vec<String>,
     pub lsp: Arc<lsp::LspManager>,
+    /// Cached layered base prompt (core/global/project/skills/env);
+    /// repo map is appended fresh on every `system_prompt()` call.
+    system_prompt_cache: std::cell::RefCell<Option<String>>,
 }
 
 pub fn bundled_bin_dirs() -> Vec<PathBuf> {
@@ -118,17 +121,36 @@ impl Host {
             skills,
             diagnostics,
             lsp: lsp_manager,
+            system_prompt_cache: std::cell::RefCell::new(None),
         }
     }
 
+    /// Layered base prompt is assembled once and cached (stable prefix
+    /// for provider prompt caching); call `invalidate_system_prompt`
+    /// after project/skills/settings changes. Repo map stays fresh.
     pub fn system_prompt(&self) -> String {
-        let mut p = prompt::build_system_prompt(&self.ctx.cwd, &self.skills);
+        let base = {
+            let mut cache = self.system_prompt_cache.borrow_mut();
+            match &*cache {
+                Some(c) => c.clone(),
+                None => {
+                    let built = prompt::build_system_prompt(&self.ctx.cwd, &self.paths.root, &self.skills);
+                    *cache = Some(built.clone());
+                    built
+                }
+            }
+        };
+        let mut p = base;
         let map = rambo_tools::repo_map::build_repo_map(&self.ctx.cwd, 60);
         let map = if map.len() > 12000 { map.chars().take(12000).collect::<String>() + "
 ...[truncated]" } else { map };
         p.push_str("\n## Repo map (tree-sitter, compact)\nUse this for orientation; use read/lsp_definition/references for detail.\n");
         p.push_str(&map);
         p
+    }
+
+    pub fn invalidate_system_prompt(&self) {
+        *self.system_prompt_cache.borrow_mut() = None;
     }
 
     pub fn agent(&self, provider: Arc<dyn Provider>, model: impl Into<String>) -> Agent {
@@ -184,13 +206,38 @@ mod tests {
 
     #[test]
     fn prompt_contains_core_rules() {
-        let p = prompt::build_system_prompt(Path::new("/tmp"), &[]);
+        let p = prompt::build_system_prompt(Path::new("/tmp"), Path::new("/tmp/.rambo-nohome"), &[]);
         assert!(p.contains("500 lines"));
         assert!(p.contains("/tmp/"));
         assert!(p.contains("install_tool"));
         assert!(p.contains("podman run --rm --network host"));
         assert!(p.contains("rambo-<project>-<random-id>"));
         assert!(p.contains("/tmp/rambo/<session>/"));
+        assert!(p.contains("cannot be overridden"));
+        assert!(p.contains("## Environment"));
+        assert!(p.contains("- Podman:"));
+    }
+
+    #[test]
+    fn prompt_layers_global_before_project_and_env_last() {
+        let base = std::env::temp_dir().join(format!("rambo-prompt-layers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(home.join("AGENTS.md"), "GLOBAL_RULE_X").unwrap();
+        std::fs::write(proj.join("AGENTS.md"), "PROJECT_RULE_Y").unwrap();
+        std::fs::write(proj.join("CLAUDE.md"), "CLAUDE_SHOULD_NOT_APPEAR").unwrap();
+        let p = prompt::build_system_prompt(&proj, &home, &[]);
+        assert!(p.contains("GLOBAL_RULE_X"));
+        assert!(p.contains("PROJECT_RULE_Y"));
+        assert!(!p.contains("CLAUDE_SHOULD_NOT_APPEAR"));
+        let g = p.find("GLOBAL_RULE_X").unwrap();
+        let pr = p.find("PROJECT_RULE_Y").unwrap();
+        let env = p.find("## Environment").unwrap();
+        assert!(g < pr && pr < env, "layer order wrong: global@{g} project@{pr} env@{env}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[tokio::test]

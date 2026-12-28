@@ -137,6 +137,7 @@ pub struct RamboApp {
     pub steer_tx: Option<mpsc::UnboundedSender<String>>,
     pub follow_tx: Option<mpsc::UnboundedSender<String>>,
     pub send_mode: SendMode,
+    pub show_prompt: bool,
     pub usage_total: Usage,
     /// Prompt tokens of the most recent model request (context size),
     /// as opposed to usage_total which sums billed tokens over all turns.
@@ -269,6 +270,7 @@ impl RamboApp {
             steer_tx: None,
             follow_tx: None,
             send_mode: SendMode::Steer,
+            show_prompt: false,
             usage_total,
             last_input_tokens,
         };
