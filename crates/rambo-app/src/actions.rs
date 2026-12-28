@@ -2,7 +2,6 @@ use crate::{Item, RamboApp};
 use gpui::{ClipboardItem, Context, KeyDownEvent, Window};
 use rambo_host::permissions::Decision;
 use rambo_session::Session;
-use std::path::PathBuf;
 
 impl RamboApp {
     pub fn answer_permission(&mut self, decision: Decision, cx: &mut Context<Self>) {
@@ -60,15 +59,36 @@ impl RamboApp {
     // ----- key handlers -----
 
     pub fn on_model_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        key_edit(&mut self.model_input, ev);
+        if is_paste(&ev.keystroke) {
+            if let Some(text) = paste_from_clipboard(cx) {
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                self.model_input.push_str(text.trim_end_matches('\n'));
+            }
+        } else {
+            key_edit(&mut self.model_input, ev);
+        }
         cx.notify();
     }
     pub fn on_base_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        key_edit(&mut self.base_input, ev);
+        if is_paste(&ev.keystroke) {
+            if let Some(text) = paste_from_clipboard(cx) {
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                self.base_input.push_str(text.trim_end_matches('\n'));
+            }
+        } else {
+            key_edit(&mut self.base_input, ev);
+        }
         cx.notify();
     }
     pub fn on_key_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        key_edit(&mut self.key_input, ev);
+        if is_paste(&ev.keystroke) {
+            if let Some(text) = paste_from_clipboard(cx) {
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                self.key_input.push_str(text.trim_end_matches('\n'));
+            }
+        } else {
+            key_edit(&mut self.key_input, ev);
+        }
         cx.notify();
     }
 
@@ -85,6 +105,13 @@ impl RamboApp {
 
     pub fn on_project_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
+        if is_paste(ks) {
+            if let Some(text) = paste_from_clipboard(cx) {
+                self.project_input.push_str(&text.trim().replace('\n', ""));
+            }
+            cx.notify();
+            return;
+        }
         if ks.key == "enter" {
             self.open_project(cx);
             return;
@@ -98,6 +125,13 @@ impl RamboApp {
 
     pub fn on_chat_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
+        if is_paste(ks) {
+            if let Some(text) = paste_from_clipboard(cx) {
+                self.chat_input.push_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+            }
+            cx.notify();
+            return;
+        }
         if ks.key == "enter" {
             if ks.modifiers.shift {
                 self.chat_input.push('\n');
@@ -115,6 +149,14 @@ impl RamboApp {
 
     pub fn on_editor_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
+        if is_paste(ks) {
+            if let Some(text) = paste_from_clipboard(cx) {
+                self.editor_content.push_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+                self.editor_dirty = true;
+            }
+            cx.notify();
+            return;
+        }
         if ks.modifiers.control && ks.key == "s" {
             self.save_editor(cx);
             return;
@@ -161,6 +203,16 @@ fn key_edit(input: &mut String, ev: &KeyDownEvent) {
     } else if !ks.modifiers.control && !ks.modifiers.alt {
         push_key_char(input, ks);
     }
+}
+
+fn paste_from_clipboard(cx: &mut Context<RamboApp>) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+fn is_paste(ks: &gpui::Keystroke) -> bool {
+    (ks.modifiers.control && ks.key.eq_ignore_ascii_case("v"))
+        || (ks.modifiers.shift && ks.key.eq_ignore_ascii_case("insert"))
+        || (ks.modifiers.platform && ks.key.eq_ignore_ascii_case("v"))
 }
 
 fn push_key_char(input: &mut String, ks: &gpui::Keystroke) {

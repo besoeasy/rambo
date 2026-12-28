@@ -4,11 +4,11 @@ mod render;
 mod terminal;
 
 use gates::{InstallGateTool, InstallPrompt, PermissionPrompt, PermissionTool};
-use gpui::{App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent, Window, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, Bounds, Context, FocusHandle, Window, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 use rambo_agent::{Agent, AgentEvent, Tool};
 use rambo_ai::{OpenAiProvider, Provider, Usage};
-use rambo_host::{Host, Paths, default_project, ensure_project, permissions::Decision, snapshots::SnapshotStore};
+use rambo_host::{Host, Paths, default_project, ensure_project, snapshots::SnapshotStore};
 use rambo_session::{Session, list_sessions, session_dir};
 use std::collections::VecDeque;
 use std::path::PathBuf;
