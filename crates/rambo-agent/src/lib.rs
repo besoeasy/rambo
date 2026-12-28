@@ -12,6 +12,10 @@ use tokio::sync::mpsc::UnboundedSender;
 #[async_trait::async_trait]
 pub trait DiagnosticsProvider: Send + Sync {
     async fn diagnostics_for(&self, path: &Path) -> Option<String>;
+    async fn definition(&self, _path: &Path, _line: u32, _col: u32) -> Option<String> { None }
+    async fn references(&self, _path: &Path, _line: u32, _col: u32) -> Option<String> { None }
+    async fn hover(&self, _path: &Path, _line: u32, _col: u32) -> Option<String> { None }
+    async fn symbols(&self, _path: &Path) -> Option<String> { None }
 }
 
 #[async_trait::async_trait]

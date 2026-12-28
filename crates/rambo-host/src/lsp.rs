@@ -199,6 +199,18 @@ impl rambo_agent::DiagnosticsProvider for LspManager {
     async fn diagnostics_for(&self, path: &Path) -> Option<String> {
         self.diagnostics_text(path).await
     }
+    async fn definition(&self, path: &Path, line: u32, col: u32) -> Option<String> {
+        self.definition(path, line, col).await.ok()
+    }
+    async fn references(&self, path: &Path, line: u32, col: u32) -> Option<String> {
+        self.references(path, line, col).await.ok()
+    }
+    async fn hover(&self, path: &Path, line: u32, col: u32) -> Option<String> {
+        self.hover(path, line, col).await.ok()
+    }
+    async fn symbols(&self, path: &Path) -> Option<String> {
+        self.symbols(path).await.ok()
+    }
 }
 
 impl Default for LspManager { fn default() -> Self { Self { conns: Mutex::new(HashMap::new()), opened: Mutex::new(HashMap::new()) } } }
@@ -206,7 +218,7 @@ impl Default for LspManager { fn default() -> Self { Self { conns: Mutex::new(Ha
 impl LspManager {
     pub fn new() -> Self { Self::default() }
 
-    pub async fn diagnostics_for(&self, path: &Path) -> Result<Vec<Diagnostic>, String> {
+    async fn ensure_open(&self, path: &Path) -> Result<(String, &'static ServerSpec), String> {
         let spec = detect_spec_for(path).ok_or_else(|| "no LSP server for this file type".to_string())?;
         let root = find_root(path, spec.root_markers);
         let key = format!("{}::{}", spec.name, root.display());
@@ -225,9 +237,51 @@ impl LspManager {
         } else {
             conn.did_save(path, &text).await?;
         }
-        drop(opened);
+        Ok((key, spec))
+    }
+
+    pub async fn diagnostics_for(&self, path: &Path) -> Result<Vec<Diagnostic>, String> {
+        let (key, _spec) = self.ensure_open(path).await?;
+        let mut conns = self.conns.lock().await;
+        let conn = conns.get_mut(&key).ok_or("lsp connection missing")?;
         let diags = conn.collect_diagnostics(path, Duration::from_secs(3)).await;
         Ok(diags)
+    }
+
+    pub async fn definition(&self, path: &Path, line: u32, col: u32) -> Result<String, String> {
+        let (key, _spec) = self.ensure_open(path).await?;
+        let mut conns = self.conns.lock().await;
+        let conn = conns.get_mut(&key).ok_or("lsp connection missing")?;
+        let params = json!({"textDocument": {"uri": path_to_uri(path)}, "position": {"line": line.saturating_sub(1), "character": col.saturating_sub(1)}});
+        let res = conn.request("textDocument/definition", params).await?;
+        Ok(format_locations(&res))
+    }
+
+    pub async fn references(&self, path: &Path, line: u32, col: u32) -> Result<String, String> {
+        let (key, _spec) = self.ensure_open(path).await?;
+        let mut conns = self.conns.lock().await;
+        let conn = conns.get_mut(&key).ok_or("lsp connection missing")?;
+        let params = json!({"textDocument": {"uri": path_to_uri(path)}, "position": {"line": line.saturating_sub(1), "character": col.saturating_sub(1)}, "context": {"includeDeclaration": true}});
+        let res = conn.request("textDocument/references", params).await?;
+        Ok(format_locations(&res))
+    }
+
+    pub async fn hover(&self, path: &Path, line: u32, col: u32) -> Result<String, String> {
+        let (key, _spec) = self.ensure_open(path).await?;
+        let mut conns = self.conns.lock().await;
+        let conn = conns.get_mut(&key).ok_or("lsp connection missing")?;
+        let params = json!({"textDocument": {"uri": path_to_uri(path)}, "position": {"line": line.saturating_sub(1), "character": col.saturating_sub(1)}});
+        let res = conn.request("textDocument/hover", params).await?;
+        Ok(format_hover(&res))
+    }
+
+    pub async fn symbols(&self, path: &Path) -> Result<String, String> {
+        let (key, _spec) = self.ensure_open(path).await?;
+        let mut conns = self.conns.lock().await;
+        let conn = conns.get_mut(&key).ok_or("lsp connection missing")?;
+        let params = json!({"textDocument": {"uri": path_to_uri(path)}});
+        let res = conn.request("textDocument/documentSymbol", params).await?;
+        Ok(format_symbols(&res))
     }
 
     pub async fn diagnostics_text(&self, path: &Path) -> Option<String> {
@@ -244,6 +298,90 @@ impl LspManager {
     }
 }
 
+
+fn format_locations(v: &Value) -> String {
+    let mut out = Vec::new();
+    match v {
+        Value::Array(arr) => {
+            for item in arr {
+                if let Some(s) = format_one_location(item) { out.push(s); }
+            }
+        }
+        Value::Object(_) => {
+            if let Some(s) = format_one_location(v) { out.push(s); }
+            // LocationLink[]
+            if let Some(arr) = v.get("targetUri") { let _ = arr; }
+        }
+        _ => {}
+    }
+    // handle LocationLink array shape
+    if out.is_empty() {
+        if let Value::Array(arr) = v {
+            for item in arr {
+                if let Some(uri) = item.get("targetUri").and_then(|v| v.as_str()) {
+                    let line = item.pointer("/targetSelectionRange/start/line").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
+                    let col = item.pointer("/targetSelectionRange/start/character").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
+                    out.push(format!("{}:{}:{}", uri_to_path(uri).display(), line, col));
+                }
+            }
+        }
+    }
+    if out.is_empty() { "No locations found.".into() } else { out.join("\n") }
+}
+
+fn format_one_location(v: &Value) -> Option<String> {
+    let uri = v.get("uri").and_then(|v| v.as_str())?;
+    let line = v.pointer("/range/start/line").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
+    let col = v.pointer("/range/start/character").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
+    Some(format!("{}:{}:{}", uri_to_path(uri).display(), line, col))
+}
+
+fn format_hover(v: &Value) -> String {
+    if v.is_null() { return "No hover info.".into(); }
+    if let Some(contents) = v.get("contents") {
+        return hover_contents(contents);
+    }
+    "No hover info.".into()
+}
+
+fn hover_contents(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Object(o) => {
+            if let Some(s) = o.get("value").and_then(|v| v.as_str()) { return s.to_string(); }
+            if let Some(s) = o.get("kind").and_then(|_| o.get("value")).and_then(|v| v.as_str()) { return s.to_string(); }
+            v.to_string()
+        }
+        Value::Array(arr) => arr.iter().map(hover_contents).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"),
+        _ => v.to_string(),
+    }
+}
+
+fn format_symbols(v: &Value) -> String {
+    let mut out = Vec::new();
+    collect_symbols(v, "", &mut out, 0);
+    if out.is_empty() { "No symbols found.".into() } else { out.join("\n") }
+}
+
+fn collect_symbols(v: &Value, prefix: &str, out: &mut Vec<String>, depth: usize) {
+    let Value::Array(arr) = v else { return; };
+    for item in arr {
+        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("?");
+        let kind = symbol_kind(item.get("kind").and_then(|v| v.as_u64()).unwrap_or(0));
+        let line = item.pointer("/range/start/line").or_else(|| item.pointer("/location/range/start/line")).and_then(|v| v.as_u64()).unwrap_or(0) + 1;
+        out.push(format!("{prefix}{kind} {name} (line {line})"));
+        if depth < 4 {
+            if let Some(children) = item.get("children") {
+                let p = format!("{prefix}  ");
+                collect_symbols(children, &p, out, depth + 1);
+            }
+        }
+    }
+}
+
+fn symbol_kind(k: u64) -> &'static str {
+    match k { 1=>"file",2=>"module",3=>"namespace",4=>"package",5=>"class",6=>"method",7=>"property",8=>"field",9=>"constructor",10=>"enum",11=>"interface",12=>"function",13=>"variable",14=>"constant",15=>"string",16=>"number",17=>"boolean",18=>"array",19=>"object",20=>"key",21=>"null",22=>"enum-member",23=>"struct",24=>"event",25=>"operator",26=>"type-param", _=>"symbol" }
+}
 pub fn path_to_uri(path: &Path) -> String {
     let p = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     format!("file://{}", p.display())

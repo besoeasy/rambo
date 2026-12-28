@@ -8,6 +8,7 @@ pub mod bash;
 pub mod fs_tools;
 pub mod git;
 pub mod lsp_tool;
+pub mod repo_map;
 pub mod system;
 pub mod todo;
 pub mod util;
@@ -44,6 +45,11 @@ pub fn system_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(todo::TodoWriteTool),
         Arc::new(todo::TodoReadTool),
         Arc::new(lsp_tool::LspDiagnosticsTool),
+        Arc::new(lsp_tool::LspDefinitionTool),
+        Arc::new(lsp_tool::LspReferencesTool),
+        Arc::new(lsp_tool::LspHoverTool),
+        Arc::new(lsp_tool::LspSymbolsTool),
+        Arc::new(repo_map::RepoMapTool),
     ]
 }
 

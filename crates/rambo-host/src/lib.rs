@@ -121,7 +121,13 @@ impl Host {
     }
 
     pub fn system_prompt(&self) -> String {
-        prompt::build_system_prompt(&self.ctx.cwd, &self.skills)
+        let mut p = prompt::build_system_prompt(&self.ctx.cwd, &self.skills);
+        let map = rambo_tools::repo_map::build_repo_map(&self.ctx.cwd, 60);
+        let map = if map.len() > 12000 { map.chars().take(12000).collect::<String>() + "
+...[truncated]" } else { map };
+        p.push_str("\n## Repo map (tree-sitter, compact)\nUse this for orientation; use read/lsp_definition/references for detail.\n");
+        p.push_str(&map);
+        p
     }
 
     pub fn agent(&self, provider: Arc<dyn Provider>, model: impl Into<String>) -> Agent {
