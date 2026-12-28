@@ -124,29 +124,6 @@ impl RamboApp {
         cx.notify();
     }
 
-    pub fn on_chat_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let ks = &ev.keystroke;
-        if is_paste(ks) {
-            if let Some(text) = paste_from_clipboard(cx) {
-                let text = text.replace("\r\n", "\n").replace('\r', "\n");
-                insert_at(&mut self.chat_input, &mut self.chat_cursor, &text);
-            }
-            cx.notify();
-            return;
-        }
-        if ks.key == "enter" {
-            if ks.modifiers.shift {
-                insert_at(&mut self.chat_input, &mut self.chat_cursor, "\n");
-            } else {
-                self.send_prompt(cx);
-                return;
-            }
-        } else {
-            key_edit(&mut self.chat_input, &mut self.chat_cursor, ev, true);
-        }
-        cx.notify();
-    }
-
     pub fn on_new_file_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if is_paste(ks) {

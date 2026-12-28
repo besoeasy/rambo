@@ -291,22 +291,7 @@ impl RamboApp {
                         } else {
                             "Enter to send · Shift+Enter newline"
                         }))
-                        .child(
-                            div()
-                                .id("chat-input")
-                                .track_focus(&self.chat_focus)
-                                .on_key_down(cx.listener(Self::on_chat_key))
-                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                                    window.focus(&this.chat_focus, cx);
-                                }))
-                                .p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
-                                .min_h(px(46.))
-                                .child(if self.chat_input.is_empty() {
-                                    div().text_color(rgb(MUTED)).child("Ask Rambo to do anything…")
-                                } else {
-                                    lines(&cursor_text(&self.chat_input, self.chat_cursor), 9)
-                                }),
-                        )
+                        .child(gpui_component::input::Textarea::new(&self.chat_state))
                         .child(pills),
                 ),
         )
@@ -316,14 +301,14 @@ impl RamboApp {
         let dirty = !self.changes_text.is_empty()
             && !self.changes_text.contains("(clean")
             && !self.changes_text.starts_with("Not a git");
-        let items: [(Page, &'static str, &'static [u8]); 7] = [
-            (Page::Chat, "nav-chat", ICON_CHAT),
-            (Page::Files, "nav-files", ICON_FOLDER),
-            (Page::Terminal, "nav-terminal", ICON_TERMINAL),
-            (Page::Changes, "nav-changes", ICON_DIFF),
-            (Page::System, "nav-system", ICON_ACTIVITY),
-            (Page::Tools, "nav-tools", ICON_WRENCH),
-            (Page::Settings, "nav-settings", ICON_SETTINGS),
+        let items: [(Page, &'static str, &'static [u8], &'static str); 7] = [
+            (Page::Chat, "nav-chat", ICON_CHAT, "Chat"),
+            (Page::Files, "nav-files", ICON_FOLDER, "Files"),
+            (Page::Terminal, "nav-terminal", ICON_TERMINAL, "Term"),
+            (Page::Changes, "nav-changes", ICON_DIFF, "Diff"),
+            (Page::System, "nav-system", ICON_ACTIVITY, "System"),
+            (Page::Tools, "nav-tools", ICON_WRENCH, "Tools"),
+            (Page::Settings, "nav-settings", ICON_SETTINGS, "Gear"),
         ];
         let mut rail = div()
             .flex()
@@ -344,13 +329,13 @@ impl RamboApp {
                     .mb_2()
                     .child("RM"),
             );
-        for (page, id, data) in items {
+        for (page, id, data, label) in items {
             if page == Page::Settings {
                 rail = rail.child(div().flex_1());
             }
             let badge = page == Page::Changes && dirty;
             rail = rail.child(
-                rail_btn(id, data, self.page == page, badge).on_click(cx.listener(move |this, _, _, cx| {
+                rail_btn(id, data, label, self.page == page, badge).on_click(cx.listener(move |this, _, _, cx| {
                     this.page = page;
                     if page == Page::Changes {
                         this.refresh_changes();
@@ -375,14 +360,14 @@ impl RamboApp {
     }
 
     /// Files page: tree list left, editor right (one page, no tab jump).
-    fn render_files_page(&mut self, cx: &mut Context<Self>) -> Div {
+    fn render_files_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_row()
             .flex_1()
             .h_full()
-            .child(self.render_files(cx))
-            .child(self.render_editor(cx))
+            .child(self.render_files(window, cx))
+            .child(self.render_editor(window, cx))
     }
 }
 impl Render for RamboApp {
@@ -395,12 +380,12 @@ fn manager(this: &mut RamboApp, window: &mut Window, cx: &mut Context<RamboApp>)
     let rail = this.render_rail(cx);
     let content = match this.page {
         Page::Chat => this.render_chat_page(cx),
-        Page::Files => this.render_files_page(cx),
+        Page::Files => this.render_files_page(window, cx),
         Page::Terminal => this.render_terminal(window, cx),
         Page::Changes => this.render_changes(cx),
         Page::System => this.render_system(),
         Page::Tools => this.render_tools(cx),
-        Page::Settings => this.render_settings(cx),
+        Page::Settings => this.render_settings(window, cx),
     };
     div()
         .flex()

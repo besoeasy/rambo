@@ -6,7 +6,7 @@ use crate::project::changed_files;
 use crate::theme::*;
 use crate::{Item, Page, RamboApp, ReviewTab};
 use gpui::prelude::*;
-use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedString, div, px, rgb};
+use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedString, Window, div, px, rgb};
 use rambo_host::default_project;
 use rambo_session::list_projects;
 use std::path::Path;
@@ -330,7 +330,11 @@ impl RamboApp {
             .child(col)
     }
 
-    pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let project_focused = self.project_focus.is_focused(window);
+        let model_focused = self.model_focus.is_focused(window);
+        let base_focused = self.base_focus.is_focused(window);
+        let key_focused = self.key_focus.is_focused(window);
         let stats = format!(
             "tools loaded: {}\nhost inventory: {}\nsnapshots: {}\ncontext (last request): {}\nbilled Σ in {} / Σ out {}\npermissions rules: {}\nstatus: {}",
             self.tools.len(),
@@ -344,7 +348,7 @@ impl RamboApp {
         );
         div().flex().flex_col().flex_1().h_full().child(
             div().id("settings-page-scroll").flex().flex_col().gap_2().p_4().flex_1().overflow_y_scroll()
-            .child(label("SETTINGS", ACCENT))
+            .child(page_title("Settings"))
             .child(div().text_color(rgb(MUTED)).child(format!(
                 "Sessions live under their project ({}/sessions). Default project: {} — a session is never created without one.",
                 "~/.rambo", default_project().display()
@@ -354,7 +358,7 @@ impl RamboApp {
                 div().id("project-input").track_focus(&self.project_focus)
                     .on_key_down(cx.listener(Self::on_project_key))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.project_focus, cx); }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
+                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if project_focused { ACCENT } else { BORDER })).w(px(520.))
                     .child(cursor_text(&self.project_input, self.project_cursor)),
             )
             .child(div().flex().flex_row().child(btn("open-project", "Open project", ACCENT).on_click(cx.listener(|this, _, _, cx| this.open_project(cx)))))
@@ -363,7 +367,7 @@ impl RamboApp {
                 div().id("model-input").track_focus(&self.model_focus)
                     .on_key_down(cx.listener(Self::on_model_key))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.model_focus, cx); }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
+                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if model_focused { ACCENT } else { BORDER })).w(px(520.))
                     .child(cursor_text(&self.model_input, self.model_cursor)),
             )
             .child(label("BASE URL", MUTED))
@@ -371,7 +375,7 @@ impl RamboApp {
                 div().id("base-input").track_focus(&self.base_focus)
                     .on_key_down(cx.listener(Self::on_base_key))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.base_focus, cx); }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
+                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if base_focused { ACCENT } else { BORDER })).w(px(520.))
                     .child(cursor_text(&self.base_input, self.base_cursor)),
             )
             .child(label("API KEY", MUTED))
@@ -379,7 +383,7 @@ impl RamboApp {
                 div().id("key-input").track_focus(&self.key_focus)
                     .on_key_down(cx.listener(Self::on_key_key))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.key_focus, cx); }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
+                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if key_focused { ACCENT } else { BORDER })).w(px(520.))
                     .child(cursor_text(if self.key_input.is_empty() { "" } else { "••••••••" }, self.key_cursor)),
             )
             .child(div().flex().flex_row().child(btn("save-settings", "Save settings", GREEN).on_click(cx.listener(|this, _, _, cx| this.save_settings(cx)))))

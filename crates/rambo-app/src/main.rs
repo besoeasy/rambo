@@ -94,13 +94,12 @@ pub struct RamboApp {
     pub model_cursor: usize,
     pub base_cursor: usize,
     pub key_cursor: usize,
-    pub chat_cursor: usize,
     pub editor_cursor: usize,
     pub session: Session,
     pub sessions: Vec<PathBuf>,
     pub transcript: Vec<Item>,
-    pub chat_input: String,
-    pub chat_focus: FocusHandle,
+    pub chat_state: gpui::Entity<gpui_component::input::TextareaState>,
+    pub window_handle: gpui::AnyWindowHandle,
     pub editor_content: String,
     pub editor_path: Option<PathBuf>,
     pub editor_dirty: bool,
@@ -152,7 +151,6 @@ impl RamboApp {
         host: Host,
         project: PathBuf,
     ) -> Self {
-        let chat_focus = cx.focus_handle();
         let editor_focus = cx.focus_handle();
         let terminal_focus = cx.focus_handle();
         let project_focus = cx.focus_handle();
@@ -210,6 +208,13 @@ impl RamboApp {
             Some("settings") => Page::Settings,
             _ => Page::Chat,
         };
+        let chat_state = cx.new(|cx| {
+            gpui_component::input::TextareaState::new(window, cx)
+                .placeholder("Ask Rambo to do anything…")
+                .submit_on_enter(true)
+                .auto_grow(1, 6)
+        });
+        let window_handle = window.window_handle();
         let model_cursor = model_input.len();
         let base_cursor = base_input.len();
         let key_cursor = key_input.len();
@@ -229,13 +234,12 @@ impl RamboApp {
             model_cursor,
             base_cursor,
             key_cursor,
-            chat_cursor: 0,
             editor_cursor: 0,
             session,
             sessions,
             transcript,
-            chat_input: String::new(),
-            chat_focus,
+            chat_state,
+            window_handle,
             editor_content: String::new(),
             editor_path: None,
             editor_dirty: false,
@@ -273,12 +277,25 @@ impl RamboApp {
             usage_total,
             last_input_tokens,
         };
-        window.focus(&app.chat_focus, cx);
+        {
+            use gpui::Focusable as _;
+            let chat_focus_handle = app.chat_state.read(cx).focus_handle(cx).clone();
+            window.focus(&chat_focus_handle, cx);
+        }
         if let Ok(rel) = std::env::var("RAMBO_OPEN_FILE") {
             if !rel.trim().is_empty() {
                 app.open_file(rel.trim(), cx);
             }
         }
+        cx.subscribe(
+            &app.chat_state,
+            |this, _state, ev: &gpui_component::input::InputEvent, cx| {
+                if let gpui_component::input::InputEvent::PressEnter { shift: false, .. } = ev {
+                    this.send_prompt(cx);
+                }
+            },
+        )
+        .detach();
 
         // Permission prompt watcher.
         cx.spawn(async move |this, cx| {
@@ -324,8 +341,16 @@ impl RamboApp {
         app
     }
 
+    fn clear_chat(&mut self, cx: &mut Context<Self>) {
+        let state = self.chat_state.clone();
+        let handle = self.window_handle;
+        let _ = handle.update(cx, |_view, window, app| {
+            state.update(app, |state, cx| state.set_value("", window, cx));
+        });
+    }
+
     pub fn send_prompt(&mut self, cx: &mut Context<Self>) {
-        let text = self.chat_input.trim().to_string();
+        let text = self.chat_state.read(cx).value().trim().to_string();
         if text.is_empty() {
             return;
         }
@@ -334,8 +359,7 @@ impl RamboApp {
                 SendMode::Steer => {
                     if let Some(tx) = &self.steer_tx {
                         let _ = tx.send(text.clone());
-                        self.chat_input.clear();
-                        self.chat_cursor = 0;
+                        self.clear_chat(cx);
                         self.transcript.push(Item::Info(format!("Queued steering: {}", text)));
                         self.status = "Steering queued…".into();
                     } else {
@@ -345,8 +369,7 @@ impl RamboApp {
                 SendMode::Queue => {
                     if let Some(tx) = &self.follow_tx {
                         let _ = tx.send(text.clone());
-                        self.chat_input.clear();
-                        self.chat_cursor = 0;
+                        self.clear_chat(cx);
                         self.transcript.push(Item::Info(format!("Queued follow-up: {}", text)));
                         self.status = "Follow-up queued…".into();
                     } else {
@@ -359,8 +382,7 @@ impl RamboApp {
         }
         let _ = self.snapshots.snapshot("turn");
         self.snapshot_count = self.snapshots.list().len();
-        self.chat_input.clear();
-        self.chat_cursor = 0;
+        self.clear_chat(cx);
         self.transcript.push(Item::User(text.clone()));
         self.running = true;
         self.edited = false;
@@ -577,6 +599,9 @@ fn main() {
 
     application().run(move |cx: &mut App| {
         gpui_component::init(cx);
+        // Match our dark palette: component theme defaults to light,
+        // which made the composer render as a glaring white box.
+        gpui_component::theme::Theme::change(gpui_component::theme::ThemeMode::Dark, None, cx);
         let bounds = Bounds::centered(None, size(px(1460.), px(900.)), cx);
         cx.open_window(
             WindowOptions {

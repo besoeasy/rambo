@@ -5,22 +5,30 @@ use gpui::prelude::*;
 use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedString, Window, div, px, rgb};
 
 impl RamboApp {
-    pub(crate) fn render_files(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_files(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let files = self.files.clone();
+        let selected_rel = self
+            .editor_path
+            .as_ref()
+            .and_then(|p| p.strip_prefix(&self.project).ok())
+            .map(|r| r.to_string_lossy().into_owned());
         let mut list = div().flex().flex_col().gap_1();
         for f in files.into_iter().take(400) {
             let name = f.clone();
+            let is_selected = selected_rel.as_deref() == Some(f.as_str());
             list = list.child(
                 div()
                     .id(ElementId::from(SharedString::from(format!("file-{f}"))))
-                    .cursor_pointer().px_1().py_1().rounded_md().bg(rgb(PANEL2)).text_color(rgb(TEXT))
+                    .cursor_pointer().px_1().py_1().rounded_md()
+                    .border_l_2().border_color(rgb(if is_selected { ACCENT } else { PANEL2 }))
+                    .bg(rgb(if is_selected { HOVER } else { PANEL2 })).text_color(rgb(TEXT))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_file(&name, cx)))
                     .child(f),
             );
         }
         let mut root = div().flex().flex_col().gap_2().p_2().w(px(280.)).h_full().border_r_1().border_color(rgb(BORDER))
             .child(div().flex().flex_row().gap_2().items_center()
-                .child(label("FILES", ACCENT))
+                .child(page_title("Files"))
                 .child(div().text_color(rgb(MUTED)).child(format!("{} in {}", self.files.len(), self.project.display())))
                 .child(div().flex_1())
                 .child(
@@ -39,7 +47,7 @@ impl RamboApp {
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                 window.focus(&this.new_file_focus, cx);
                             }))
-                            .flex_1().px_1().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                            .flex_1().px_1().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if self.new_file_focus.is_focused(window) { ACCENT } else { BORDER }))
                             .child(if self.new_file_input.is_empty() {
                                 div().text_color(rgb(MUTED)).child("path/to/new-file.txt")
                             } else {
@@ -58,14 +66,14 @@ impl RamboApp {
         root.child(div().id("scroll-list").flex().flex_col().flex_1().overflow_y_scroll().child(list))
     }
 
-    pub(crate) fn render_editor(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let title = self.editor_path.as_ref()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|| "No file open".into());
         let dirty = if self.editor_dirty { " *modified" } else { "" };
         div().flex().flex_col().gap_2().p_2().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
-                .child(label("EDITOR", ACCENT))
+                .child(page_title("Editor"))
                 .child(div().text_color(rgb(MUTED)).child(format!("{title}{dirty}")))
                 .child(btn("save-editor", "Save (Ctrl+S)", GREEN)
                     .on_click(cx.listener(|this, _, _, cx| this.save_editor(cx)))))
@@ -77,7 +85,7 @@ impl RamboApp {
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                         window.focus(&this.editor_focus, cx);
                     }))
-                    .flex_1().w_full().p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                    .flex_1().w_full().p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if self.editor_focus.is_focused(window) { ACCENT } else { BORDER }))
                     .overflow_y_scroll()
                     .child(if self.editor_path.is_none() && self.editor_content.is_empty() {
                         lines("No file open\nPick a file on the left, or use New file to create one.", 10)
@@ -150,16 +158,20 @@ impl RamboApp {
         }
         div().flex().flex_col().gap_2().p_2().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
-                .child(label("TERMINAL", ACCENT))
+                .child(page_title("Terminal"))
                 .child(div().text_color(rgb(MUTED)).child(shell))
                 .child(btn("term-attach", "Attach output to chat", YELLOW)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         let tail: String = out_for_attach.chars().rev().take(3000).collect::<String>().chars().rev().collect();
-                        if !this.chat_input.is_empty() {
-                            this.chat_input.push('\n');
+                        let current = this.chat_state.read(cx).value().to_string();
+                        let mut next = String::new();
+                        if !current.is_empty() {
+                            next.push_str(&current);
+                            next.push('\n');
                         }
-                        this.chat_input.push_str("Terminal output:\n");
-                        this.chat_input.push_str(&tail);
+                        next.push_str("Terminal output:\n");
+                        next.push_str(&tail);
+                        this.chat_state.update(cx, |state, cx| state.set_value(next, window, cx));
                         cx.notify();
                     }))))
             .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
@@ -172,7 +184,7 @@ impl RamboApp {
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                         window.focus(&this.terminal_focus, cx);
                     }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if self.terminal_focus.is_focused(window) { ACCENT } else { BORDER }))
                     .child(format!("$ {}▌", self.terminal_input)),
             )
     }
@@ -180,7 +192,7 @@ impl RamboApp {
     pub(crate) fn render_changes(&mut self, cx: &mut Context<Self>) -> Div {
         div().flex().flex_col().gap_2().p_2().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
-                .child(label("CHANGES", ACCENT))
+                .child(page_title("Changes"))
                 .child(btn("refresh-changes", "Refresh", YELLOW)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.refresh_changes();
@@ -229,7 +241,7 @@ impl RamboApp {
             );
         }
         div().flex().flex_col().gap_2().p_3().flex_1().h_full()
-            .child(label("SYSTEM", ACCENT))
+            .child(page_title("System"))
             .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().child(list))
     }
 
@@ -252,7 +264,7 @@ impl RamboApp {
         let agent_tools: Vec<String> = self.tools.iter().map(|t| t.def().name).collect();
         div().flex().flex_col().gap_2().p_3().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
-                .child(label("TOOLS", ACCENT))
+                .child(page_title("Tools"))
                 .child(div().text_color(rgb(MUTED)).child(format!("{} available on this computer", inv.len())))
                 .child(div().flex_1())
                 .child(btn("rescan-tools", "Rescan", YELLOW)

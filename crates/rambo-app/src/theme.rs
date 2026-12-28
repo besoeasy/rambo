@@ -33,36 +33,50 @@ pub(crate) fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, bg: 
 }
 
 pub(crate) fn tab_btn(id: &'static str, label: &'static str, active: bool) -> Stateful<Div> {
+    // Ghost tab: no box, accent underline when active.
     div()
         .id(id)
         .px_2()
         .py_1()
-        .rounded_md()
         .cursor_pointer()
         .text_color(rgb(if active { TEXT } else { MUTED }))
-        .bg(rgb(if active { HOVER } else { PANEL }))
-        .border_1()
-        .border_color(rgb(if active { BORDER } else { PANEL }))
+        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+        .border_b_2()
+        .border_color(rgb(if active { ACCENT } else { PANEL }))
         .child(label)
 }
 
-/// Icon-rail page button (Variant C shell): embedded SVG icon,
-/// optional accent dot badge (e.g. uncommitted changes on Diff).
-pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], active: bool, badge: bool) -> Stateful<Div> {
+/// Icon-rail page button (Variant C shell): embedded SVG icon with a
+/// tiny label under it and an accent bar on the active page.
+pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], label: &str, active: bool, badge: bool) -> Stateful<Div> {
     let color = if active { TEXT } else { MUTED };
-    let mut inner = div().flex().items_center().gap_1().child(icon(data, color, 19.));
+    let mut label_row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .child(div().text_xs().text_color(rgb(color)).child(label.to_string()));
     if badge {
-        inner = inner.child(div().w(px(6.)).h(px(6.)).rounded_md().bg(rgb(ACCENT)));
+        label_row = label_row.child(div().w(px(5.)).h(px(5.)).rounded_md().bg(rgb(ACCENT)));
     }
+    let inner = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .child(icon(data, color, 17.))
+        .child(label_row);
     div()
         .id(id)
-        .w(px(40.))
-        .h(px(40.))
+        .w(px(48.))
+        .h(px(52.))
         .flex()
         .items_center()
         .justify_center()
         .rounded_md()
         .cursor_pointer()
+        .border_l_2()
+        .border_color(rgb(if active { ACCENT } else { PANEL }))
         .bg(rgb(if active { HOVER } else { PANEL }))
         .child(inner)
 }
@@ -152,6 +166,15 @@ pub(crate) fn vt_line(row: &crate::terminal::VtRow) -> Div {
     style.font_size = px(13.).into();
     style.white_space = gpui::WhiteSpace::Nowrap;
     div().child(gpui::StyledText::new(text).with_default_highlights(&style, ranges))
+}
+
+/// Page heading (sentence case, semibold) — replaces all-caps accents.
+pub(crate) fn page_title(text: &'static str) -> Div {
+    div()
+        .text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(TEXT))
+        .child(text)
 }
 
 pub(crate) fn label(text: &'static str, color: u32) -> Div {

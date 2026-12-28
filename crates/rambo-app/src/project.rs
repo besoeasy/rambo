@@ -280,8 +280,7 @@ impl RamboApp {
         let (total, last) = crate::actions::usage_totals(&self.session);
         self.usage_total = total;
         self.last_input_tokens = last;
-        self.chat_input.clear();
-        self.chat_cursor = 0;
+        self.clear_chat(cx);
         self.current_prompt = None;
         self.files = list_project_files(&project);
         self.snapshots = SnapshotStore::new(&root, &project);
