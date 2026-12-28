@@ -272,6 +272,7 @@ impl RamboApp {
             // stretched it to the viewport height and scrolling died.
             div()
                 .id("scroll-chat")
+                .track_scroll(&self.chat_scroll)
                 .flex()
                 .flex_col()
                 .items_center()
@@ -335,13 +336,23 @@ impl RamboApp {
             }
             let badge = page == Page::Changes && dirty;
             rail = rail.child(
-                rail_btn(id, data, label, self.page == page, badge).on_click(cx.listener(move |this, _, _, cx| {
+                rail_btn(id, data, label, self.page == page, badge).on_click(cx.listener(move |this, _, window, cx| {
                     this.page = page;
                     if page == Page::Changes {
                         this.refresh_changes();
                     }
                     if page == Page::Tools {
                         this.host.rescan_inventory();
+                    }
+                    match page {
+                        Page::Chat => {
+                            use gpui::Focusable as _;
+                            let h = this.chat_state.read(cx).focus_handle(cx).clone();
+                            window.focus(&h, cx);
+                        }
+                        Page::Files => window.focus(&this.editor_focus, cx),
+                        Page::Terminal => window.focus(&this.terminal_focus, cx),
+                        _ => {}
                     }
                     cx.notify();
                 })),

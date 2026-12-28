@@ -57,8 +57,12 @@ pub fn scan_host_tools(ctx: &ToolContext) -> Vec<HostTool> {
 }
 
 pub fn tool_version(name: &str, path: &std::path::Path) -> String {
-    let arg = if name == "python3" { "--version" } else { "--version" };
-    let out = Command::new(path).arg(arg).output();
+    let args: &[&str] = match name {
+        "go" => &["version"],
+        "ssh" => &["-V"],
+        _ => &["--version"],
+    };
+    let out = Command::new(path).args(args).output();
     match out {
         Ok(o) if o.status.success() || !o.stdout.is_empty() || !o.stderr.is_empty() => {
             let s = String::from_utf8_lossy(&o.stdout).to_string()

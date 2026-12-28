@@ -99,6 +99,7 @@ pub struct RamboApp {
     pub sessions: Vec<PathBuf>,
     pub transcript: Vec<Item>,
     pub chat_state: gpui::Entity<gpui_component::input::TextareaState>,
+    pub chat_scroll: gpui::ScrollHandle,
     pub window_handle: gpui::AnyWindowHandle,
     pub editor_content: String,
     pub editor_path: Option<PathBuf>,
@@ -239,6 +240,7 @@ impl RamboApp {
             sessions,
             transcript,
             chat_state,
+            chat_scroll: gpui::ScrollHandle::new(),
             window_handle,
             editor_content: String::new(),
             editor_path: None,
@@ -277,14 +279,19 @@ impl RamboApp {
             usage_total,
             last_input_tokens,
         };
-        {
-            use gpui::Focusable as _;
-            let chat_focus_handle = app.chat_state.read(cx).focus_handle(cx).clone();
-            window.focus(&chat_focus_handle, cx);
-        }
         if let Ok(rel) = std::env::var("RAMBO_OPEN_FILE") {
             if !rel.trim().is_empty() {
                 app.open_file(rel.trim(), cx);
+            }
+        }
+        app.chat_scroll.scroll_to_bottom();
+        match app.page {
+            Page::Terminal => window.focus(&app.terminal_focus, cx),
+            Page::Files => window.focus(&app.editor_focus, cx),
+            _ => {
+                use gpui::Focusable as _;
+                let h = app.chat_state.read(cx).focus_handle(cx).clone();
+                window.focus(&h, cx);
             }
         }
         cx.subscribe(
@@ -341,6 +348,12 @@ impl RamboApp {
         app
     }
 
+    fn chat_at_bottom(&self) -> bool {
+        let off = self.chat_scroll.offset().y;
+        let max = self.chat_scroll.max_offset().y;
+        off >= -max - gpui::px(48.)
+    }
+
     fn clear_chat(&mut self, cx: &mut Context<Self>) {
         let state = self.chat_state.clone();
         let handle = self.window_handle;
@@ -361,6 +374,7 @@ impl RamboApp {
                         let _ = tx.send(text.clone());
                         self.clear_chat(cx);
                         self.transcript.push(Item::Info(format!("Queued steering: {}", text)));
+                        self.chat_scroll.scroll_to_bottom();
                         self.status = "Steering queued…".into();
                     } else {
                         self.status = "Agent is busy (no steering channel)".into();
@@ -371,6 +385,7 @@ impl RamboApp {
                         let _ = tx.send(text.clone());
                         self.clear_chat(cx);
                         self.transcript.push(Item::Info(format!("Queued follow-up: {}", text)));
+                        self.chat_scroll.scroll_to_bottom();
                         self.status = "Follow-up queued…".into();
                     } else {
                         self.status = "Agent is busy (no follow-up channel)".into();
@@ -384,6 +399,7 @@ impl RamboApp {
         self.snapshot_count = self.snapshots.list().len();
         self.clear_chat(cx);
         self.transcript.push(Item::User(text.clone()));
+        self.chat_scroll.scroll_to_bottom();
         self.running = true;
         self.edited = false;
         self.current_prompt = Some(text.clone());
@@ -444,6 +460,7 @@ impl RamboApp {
     }
 
     fn on_agent_event(&mut self, ev: AgentEvent, _cx: &mut Context<Self>) {
+        let stick_to_bottom = self.chat_at_bottom();
         match ev {
             AgentEvent::TextDelta(d) => {
                 self.finish_thinking();
@@ -572,6 +589,9 @@ impl RamboApp {
                 self.running = false;
                 self.status = "Error".into();
             }
+        }
+        if stick_to_bottom {
+            self.chat_scroll.scroll_to_bottom();
         }
     }
 }

@@ -277,6 +277,7 @@ impl RamboApp {
         self.session = open_or_create_session(&project, &root);
         self.sessions = list_sessions(&root, &project);
         self.transcript = transcript_from_session(&self.session);
+        self.chat_scroll.scroll_to_bottom();
         let (total, last) = crate::actions::usage_totals(&self.session);
         self.usage_total = total;
         self.last_input_tokens = last;

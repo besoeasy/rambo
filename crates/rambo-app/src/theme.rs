@@ -134,6 +134,27 @@ pub(crate) fn cursor_text(text: &str, cursor: usize) -> String {
     format!("{}▌{}", &text[..c], &text[c..])
 }
 
+/// One unified-diff line, tinted by kind (+ green, - red, @@ blue).
+pub(crate) fn diff_line_div(line: &str) -> Div {
+    let (color, bg): (u32, u32) = if line.starts_with('+') && !line.starts_with("+++") {
+        (GREEN, 0x16200f)
+    } else if line.starts_with('-') && !line.starts_with("---") {
+        (RED, 0x26141a)
+    } else if line.starts_with("@@") {
+        (ACCENT, 0x10151f)
+    } else {
+        (MUTED, 0x0d1015)
+    };
+    div()
+        .px_1()
+        .rounded_md()
+        .bg(rgb(bg))
+        .font_family("monospace")
+        .text_xs()
+        .text_color(rgb(color))
+        .child(line.to_string())
+}
+
 /// One terminal grid row as monospace StyledText runs.
 pub(crate) fn vt_line(row: &crate::terminal::VtRow) -> Div {
     let mut text = String::new();

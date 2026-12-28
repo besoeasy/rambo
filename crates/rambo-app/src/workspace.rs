@@ -190,7 +190,31 @@ impl RamboApp {
     }
 
     pub(crate) fn render_changes(&mut self, cx: &mut Context<Self>) -> Div {
-        div().flex().flex_col().gap_2().p_2().flex_1().h_full()
+        // Same tinted per-file hunks as the Review pane (was a --stat dump).
+        let files = crate::project::changed_files(&self.project);
+        let mut diff_col = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_xs().text_color(rgb(MUTED)).child("DIFF vs HEAD"));
+        if files.is_empty() {
+            diff_col = diff_col.child(
+                div().text_color(rgb(MUTED)).child("No changes. Working tree clean (or not a git repository)."),
+            );
+        }
+        for rel in &files {
+            diff_col = diff_col.child(div().mt_2().child(SharedString::from(rel.clone())));
+            let dlines = crate::panes::file_diff_lines(&self.project, rel);
+            if dlines.is_empty() {
+                diff_col = diff_col.child(
+                    div().text_xs().text_color(rgb(MUTED)).child("(untracked or binary — no diff)"),
+                );
+            }
+            for line in dlines.into_iter().take(120) {
+                diff_col = diff_col.child(diff_line_div(&line));
+            }
+        }
+        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
                 .child(page_title("Changes"))
                 .child(btn("refresh-changes", "Refresh", YELLOW)
@@ -201,9 +225,9 @@ impl RamboApp {
                     })))
                 .child(btn("undo-turn", format!("Undo last turn ({})", self.snapshot_count), RED)
                     .on_click(cx.listener(|this, _, _, cx| this.undo_last_snapshot(cx)))))
-            .child(div().text_color(rgb(MUTED)).child("Snapshots are taken before every turn · git status + diff --stat"))
+            .child(div().text_color(rgb(MUTED)).text_xs().child("Snapshots are taken before every turn · per-file diff vs HEAD"))
             .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                .child(lines(&self.changes_text, 200)))
+                .child(diff_col))
     }
 
     pub(crate) fn render_system(&mut self) -> Div {
@@ -262,6 +286,10 @@ impl RamboApp {
             );
         }
         let agent_tools: Vec<String> = self.tools.iter().map(|t| t.def().name).collect();
+        let list = list.child(
+            div().mt_2().text_color(rgb(MUTED)).text_xs()
+                .child(format!("Agent tools ({}): {}", agent_tools.len(), agent_tools.join(", "))),
+        );
         div().flex().flex_col().gap_2().p_3().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
                 .child(page_title("Tools"))
@@ -275,6 +303,5 @@ impl RamboApp {
                     }))))
             .child(div().text_color(rgb(MUTED)).text_xs().child("Bundled: rg fd jq yq curl aria2c ffmpeg sqlite3 zstd bat pandoc python3 · others host-detected"))
             .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().child(list))
-            .child(div().text_color(rgb(MUTED)).text_xs().child(format!("Agent tools ({}): {}", agent_tools.len(), agent_tools.join(", "))))
     }
 }

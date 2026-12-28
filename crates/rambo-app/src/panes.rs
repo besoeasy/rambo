@@ -14,7 +14,7 @@ use std::process::Command;
 
 /// Unified-diff lines for one changed file vs HEAD (includes staged +
 /// unstaged; empty for untracked files, which git diff does not show).
-fn file_diff_lines(project: &Path, rel: &str) -> Vec<String> {
+pub(crate) fn file_diff_lines(project: &Path, rel: &str) -> Vec<String> {
     let Ok(o) = Command::new("git")
         .args(["-C", &project.to_string_lossy(), "diff", "HEAD", "--", rel])
         .output()
@@ -174,25 +174,7 @@ impl RamboApp {
                 );
             }
             for line in dlines.into_iter().take(80) {
-                let (color, bg): (u32, u32) = if line.starts_with('+') && !line.starts_with("+++") {
-                    (GREEN, 0x16200f)
-                } else if line.starts_with('-') && !line.starts_with("---") {
-                    (RED, 0x26141a)
-                } else if line.starts_with("@@") {
-                    (ACCENT, 0x10151f)
-                } else {
-                    (MUTED, 0x0d1015)
-                };
-                diff_box = diff_box.child(
-                    div()
-                        .px_1()
-                        .rounded_md()
-                        .bg(rgb(bg))
-                        .font_family("monospace")
-                        .text_xs()
-                        .text_color(rgb(color))
-                        .child(line),
-                );
+                diff_box = diff_box.child(diff_line_div(&line));
             }
         }
         col.child(

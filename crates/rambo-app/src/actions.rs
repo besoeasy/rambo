@@ -511,7 +511,7 @@ pub fn list_project_files(project: &std::path::Path) -> Vec<String> {
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let name = e.file_name().to_string_lossy().to_string();
-            if matches!(name.as_str(), ".git" | "target" | "node_modules") {
+            if matches!(name.as_str(), ".git" | "target" | "node_modules") || name == ".env" {
                 continue;
             }
             let p = e.path();
