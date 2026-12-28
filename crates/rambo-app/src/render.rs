@@ -18,14 +18,14 @@ impl RamboApp {
                 .border_l_2()
                 .border_color(rgb(ACCENT))
                 .pl_3()
-                .child(label("YOU", ACCENT))
+                .child(div().text_xs().text_color(rgb(MUTED)).child("You"))
                 .child(lines(t, 200)),
             Item::Assistant { text, streaming } => div()
                 .flex()
                 .flex_col()
                 .gap_1()
                 .pl_3()
-                .child(label(if *streaming { "RAMBO …" } else { "RAMBO" }, GREEN))
+                .child(div().text_xs().text_color(rgb(MUTED)).child(if *streaming { "Rambo …" } else { "Rambo" }))
                 .child(lines(text, 200)),
             Item::Tool { id, name, args, output, running, error } => {
                 let (icon_data, icon_color) = if *running {
@@ -58,7 +58,7 @@ impl RamboApp {
                             .items_center()
                             .child(icon(icon_data, icon_color, 14.))
                             .child(SharedString::from(name.clone()))
-                            .child(div().flex_1().text_color(rgb(MUTED)).child(summary))
+                            .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(summary))
                             .child(icon(if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, MUTED, 14.))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.expanded_tools.contains(&toggle_id) {
@@ -132,10 +132,13 @@ impl RamboApp {
         let items: Vec<Item> = self.transcript.clone();
         let mut tlist = div().flex().flex_col().gap_3().p_3().w(px(780.));
         if items.is_empty() {
+            let model = self.host.settings.model.clone();
             tlist = tlist.child(
-                div().text_color(rgb(MUTED)).child(
-                    "Ask Rambo to code, inspect your machine, run tools…  Bundled: rg, fd, jq, yq, curl, aria2c, ffmpeg, sqlite3, zstd, bat, pandoc, python3",
-                ),
+                div().flex().flex_col().items_center().gap_2().mt_10().w_full()
+                    .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child("Rambo"))
+                    .child(div().text_color(rgb(MUTED)).child(format!("{} · {}", self.project.display(), model)))
+                    .child(div().text_color(rgb(MUTED)).text_xs().child("code + system agent — sessions live under this project"))
+                    .child(div().text_color(rgb(MUTED)).text_xs().child("Bundled: rg fd jq yq curl aria2c ffmpeg sqlite3 zstd bat pandoc python3")),
             );
         }
         for item in items.iter().rev().take(150).collect::<Vec<_>>().into_iter().rev() {
@@ -235,7 +238,11 @@ impl RamboApp {
                                 }))
                                 .p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
                                 .min_h(px(46.))
-                                .child(lines(&format!("{}▌", self.chat_input), 9)),
+                                .child(if self.chat_input.is_empty() {
+                                    div().text_color(rgb(MUTED)).child("Ask Rambo to do anything…")
+                                } else {
+                                    lines(&format!("{}▌", self.chat_input), 9)
+                                }),
                         )
                         .child(pills),
                 ),

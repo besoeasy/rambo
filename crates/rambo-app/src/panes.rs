@@ -10,6 +10,25 @@ use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedStrin
 use rambo_host::default_project;
 use rambo_session::list_projects;
 use std::path::Path;
+use std::process::Command;
+
+/// Unified-diff lines for one changed file vs HEAD (includes staged +
+/// unstaged; empty for untracked files, which git diff does not show).
+fn file_diff_lines(project: &Path, rel: &str) -> Vec<String> {
+    let Ok(o) = Command::new("git")
+        .args(["-C", &project.to_string_lossy(), "diff", "HEAD", "--", rel])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !o.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(|l| l.chars().take(180).collect())
+        .collect()
+}
 
 impl RamboApp {
     pub(crate) fn render_review_pane(&mut self, cx: &mut Context<Self>) -> Div {
@@ -60,6 +79,7 @@ impl RamboApp {
 
     fn render_review_files(&mut self, cx: &mut Context<Self>) -> Div {
         let files = changed_files(&self.project);
+        let diff_files = files.clone();
         let mut col = div().flex().flex_col().gap_2().p_2().flex_1().h_full();
         col = col.child(
             div().flex().flex_row().gap_2().items_center()
@@ -129,10 +149,49 @@ impl RamboApp {
                     .on_click(cx.listener(|this, _, _, cx| this.undo_last_snapshot(cx))),
             ),
         );
+        // Real diff hunks vs HEAD, tinted +/- lines (Codex review style),
+        // replacing the old --stat text dump.
+        let mut diff_box = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_xs().text_color(rgb(MUTED)).child("DIFF vs HEAD"));
+        if diff_files.is_empty() {
+            diff_box = diff_box.child(div().text_xs().text_color(rgb(MUTED)).child("No changes."));
+        }
+        for rel in &diff_files {
+            diff_box = diff_box.child(div().mt_2().child(SharedString::from(rel.clone())));
+            let dlines = file_diff_lines(&self.project, rel);
+            if dlines.is_empty() {
+                diff_box = diff_box.child(
+                    div().text_xs().text_color(rgb(MUTED)).child("(untracked or binary — no diff)"),
+                );
+            }
+            for line in dlines.into_iter().take(80) {
+                let (color, bg): (u32, u32) = if line.starts_with('+') && !line.starts_with("+++") {
+                    (GREEN, 0x16200f)
+                } else if line.starts_with('-') && !line.starts_with("---") {
+                    (RED, 0x26141a)
+                } else if line.starts_with("@@") {
+                    (ACCENT, 0x10151f)
+                } else {
+                    (MUTED, 0x0d1015)
+                };
+                diff_box = diff_box.child(
+                    div()
+                        .px_1()
+                        .rounded_md()
+                        .bg(rgb(bg))
+                        .font_family("monospace")
+                        .text_xs()
+                        .text_color(rgb(color))
+                        .child(line),
+                );
+            }
+        }
         col.child(
             div().id("rev-scroll").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                .child(div().text_color(rgb(MUTED)).child("git status + diff --stat"))
-                .child(lines(&self.changes_text, 60)),
+                .child(diff_box),
         )
     }
 

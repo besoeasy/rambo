@@ -107,47 +107,67 @@ impl RamboApp {
         let kernel = std::process::Command::new("uname").arg("-srmo").output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
         let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
-        let mut body = String::new();
-        body.push_str(&format!("OS: {os_line}\nKernel: {kernel}\nHostname: {hostname}\n"));
-        body.push_str(&format!("Project: {}\n", self.project.display()));
-        body.push_str(&format!("Model: {}\nBase URL: {}\n", self.host.settings.model, self.host.settings.resolve_base_url()));
-        body.push_str(&format!("API key configured: {}\n", self.host.settings.resolve_api_key(&self.host.paths).is_some()));
-        body.push_str(&format!("Sessions: {}\nTools loaded: {}\n", self.sessions.len(), self.tools.len()));
-        if !self.host.diagnostics.is_empty() {
-            body.push_str(&format!("Diagnostics: {:?}\n", self.host.diagnostics));
+        let rows: Vec<(&str, String)> = vec![
+            ("OS", os_line),
+            ("Kernel", kernel),
+            ("Hostname", hostname),
+            ("Project", self.project.display().to_string()),
+            ("Model", self.host.settings.model.clone()),
+            ("Base URL", self.host.settings.resolve_base_url()),
+            ("API key configured", self.host.settings.resolve_api_key(&self.host.paths).is_some().to_string()),
+            ("Sessions", self.sessions.len().to_string()),
+            ("Tools loaded", self.tools.len().to_string()),
+        ];
+        let mut list = div().flex().flex_col().gap_2();
+        for (k, v) in rows {
+            list = list.child(
+                div().flex().flex_row().gap_2()
+                    .child(div().w(px(190.)).text_color(rgb(MUTED)).child(k.to_string()))
+                    .child(div().child(v)),
+            );
         }
-        div().flex().flex_col().gap_2().p_2().flex_1().h_full()
+        if !self.host.diagnostics.is_empty() {
+            list = list.child(
+                div().flex().flex_col().gap_1().mt_2()
+                    .child(label("DIAGNOSTICS", MUTED))
+                    .child(lines(&self.host.diagnostics.join("\n"), 20)),
+            );
+        }
+        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
             .child(label("SYSTEM", ACCENT))
-            .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                .child(lines(&body, 100)))
+            .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().child(list))
     }
 
     pub(crate) fn render_tools(&mut self, cx: &mut Context<Self>) -> Div {
         let inv = self.host.inventory.clone();
-        let mut body = String::new();
-        body.push_str(&format!("Available tools on this computer ({}):\n\n", inv.len()));
+        let mut list = div().flex().flex_col().gap_1();
         for t in &inv {
-            body.push_str(&format!(
-                "{:<16} {:<8} {}  {}\n",
-                t.name,
-                if t.bundled { "bundled" } else { "host" },
-                t.version,
-                t.path
-            ));
+            let (badge, badge_color) = if t.bundled { ("bundled", ACCENT) } else { ("host", MUTED) };
+            list = list.child(
+                div().flex().flex_row().gap_2().items_center().px_2().py_1().rounded_md().bg(rgb(PANEL2))
+                    .child(div().w(px(150.)).child(t.name.clone()))
+                    .child(
+                        div().text_xs().text_color(rgb(badge_color)).border_1().border_color(rgb(BORDER))
+                            .rounded_md().px_1().child(badge),
+                    )
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(t.version.clone()))
+                    .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(t.path.clone())),
+            );
         }
         let agent_tools: Vec<String> = self.tools.iter().map(|t| t.def().name).collect();
-        body.push_str(&format!("\nAgent tools ({}): {}\n", agent_tools.len(), agent_tools.join(", ")));
-        div().flex().flex_col().gap_2().p_2().flex_1().h_full()
+        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
                 .child(label("TOOLS", ACCENT))
+                .child(div().text_color(rgb(MUTED)).child(format!("{} available on this computer", inv.len())))
+                .child(div().flex_1())
                 .child(btn("rescan-tools", "Rescan", YELLOW)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.host.rescan_inventory();
                         this.status = "Host tools rescanned".into();
                         cx.notify();
                     }))))
-            .child(div().text_color(rgb(MUTED)).child("Bundled: rg fd jq yq curl aria2c ffmpeg sqlite3 zstd bat pandoc python3 · others host-detected"))
-            .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                .child(lines(&body, 400)))
+            .child(div().text_color(rgb(MUTED)).text_xs().child("Bundled: rg fd jq yq curl aria2c ffmpeg sqlite3 zstd bat pandoc python3 · others host-detected"))
+            .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().child(list))
+            .child(div().text_color(rgb(MUTED)).text_xs().child(format!("Agent tools ({}): {}", agent_tools.len(), agent_tools.join(", "))))
     }
 }
