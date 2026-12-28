@@ -1,6 +1,6 @@
 use crate::icons::*;
 use crate::theme::*;
-use crate::{Item, Page, RamboApp, SendMode};
+use crate::{Item, Page, RamboApp, ReviewTab, SendMode};
 use gpui::prelude::*;
 use gpui::{
     Context, Div, ElementId, FontWeight, InteractiveElement, MouseButton, Render, SharedString, Window, div,
@@ -9,7 +9,7 @@ use gpui::{
 use rambo_host::permissions::Decision;
 
 impl RamboApp {
-    fn render_transcript_item(&mut self, item: &Item, cx: &mut Context<Self>) -> Div {
+    fn render_transcript_item(&mut self, idx: usize, item: &Item, cx: &mut Context<Self>) -> Div {
         match item {
             Item::User(t) => div()
                 .flex()
@@ -27,6 +27,36 @@ impl RamboApp {
                 .pl_3()
                 .child(div().text_xs().text_color(rgb(MUTED)).child(if *streaming { "Rambo …" } else { "Rambo" }))
                 .child(lines(text, 200)),
+            Item::Thinking { text, done } => {
+                // Minimised by default; clicking opens the full trace in
+                // the side pane's Thinking tab.
+                let selected = self.thinking_selected == Some(idx);
+                div().child(
+                div()
+                    .id(ElementId::from(SharedString::from(format!("thinking-{idx}"))))
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(if selected { PANEL2 } else { PANEL }))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.thinking_selected = Some(idx);
+                        this.review_tab = ReviewTab::Thinking;
+                        this.review_open = true;
+                        cx.notify();
+                    }))
+                    .child(icon(ICON_BRAIN, if *done { MUTED } else { ACCENT }, 14.))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(if *done { "Thinking" } else { "Thinking…" }))
+                    .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(truncate(text.lines().next().unwrap_or(""), 60)))
+                    .child(icon(ICON_CHEVRON_RIGHT, MUTED, 14.)),
+                )
+            }
             Item::Tool { id, name, args, output, running, error } => {
                 let (icon_data, icon_color) = if *running {
                     (ICON_LOADER, YELLOW)
@@ -141,8 +171,9 @@ impl RamboApp {
                     .child(div().text_color(rgb(MUTED)).text_xs().child("Bundled: rg fd jq yq curl aria2c ffmpeg sqlite3 zstd bat pandoc python3")),
             );
         }
-        for item in items.iter().rev().take(150).collect::<Vec<_>>().into_iter().rev() {
-            tlist = tlist.child(self.render_transcript_item(item, cx));
+        let visible_from = items.len().saturating_sub(150);
+        for (idx, item) in items.iter().enumerate().skip(visible_from) {
+            tlist = tlist.child(self.render_transcript_item(idx, item, cx));
         }
         let session_name = self
             .session

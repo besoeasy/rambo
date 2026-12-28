@@ -17,6 +17,7 @@ pub(crate) const ICON_X: &[u8] = include_bytes!("../assets/icons/x.svg");
 pub(crate) const ICON_CHEVRON_RIGHT: &[u8] = include_bytes!("../assets/icons/chevron-right.svg");
 pub(crate) const ICON_CHEVRON_DOWN: &[u8] = include_bytes!("../assets/icons/chevron-down.svg");
 pub(crate) const ICON_LOADER: &[u8] = include_bytes!("../assets/icons/loader-circle.svg");
+pub(crate) const ICON_BRAIN: &[u8] = include_bytes!("../assets/icons/brain.svg");
 
 /// A tinted Lucide SVG at `size` px (square).
 pub(crate) fn icon(data: &'static [u8], color: u32, size: f32) -> Svg {

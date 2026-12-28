@@ -591,23 +591,47 @@ mod tests {
 }
 
 pub fn transcript_from_session(session: &Session) -> Vec<Item> {
+    // Walk the leaf path (same branch context_messages builds), but keep
+    // persisted thinking traces, which context building ignores.
+    let mut path = Vec::new();
+    let mut cur = session.leaf.clone();
+    while let Some(id) = cur {
+        let Some(entry) = session.entries.iter().find(|e| e.id == id) else { break };
+        path.push(entry.clone());
+        cur = entry.parent_id.clone();
+    }
+    path.reverse();
     let mut items = Vec::new();
-    for m in session.context_messages() {
-        match m {
-            rambo_ai::Message::User { content } => items.push(Item::User(content)),
-            rambo_ai::Message::Assistant { content, .. } => {
-                if !content.is_empty() {
-                    items.push(Item::Assistant { text: content, streaming: false });
+    for entry in path {
+        match entry.kind {
+            EntryKind::Message { message } => match message {
+                rambo_ai::Message::User { content } => items.push(Item::User(content)),
+                rambo_ai::Message::Assistant { content, .. } => {
+                    if !content.is_empty() {
+                        items.push(Item::Assistant { text: content, streaming: false });
+                    }
+                }
+                rambo_ai::Message::Tool { content, name, .. } => items.push(Item::Tool {
+                    id: String::new(),
+                    name,
+                    args: String::new(),
+                    output: content,
+                    running: false,
+                    error: false,
+                }),
+            },
+            EntryKind::Custom { custom_type, data } if custom_type == "thinking" => {
+                if let Some(text) = data.get("text").and_then(serde_json::Value::as_str) {
+                    items.push(Item::Thinking { text: text.to_string(), done: true });
                 }
             }
-            rambo_ai::Message::Tool { content, name, .. } => items.push(Item::Tool {
-                id: String::new(),
-                name,
-                args: String::new(),
-                output: content,
-                running: false,
-                error: false,
-            }),
+            EntryKind::CustomMessage { content, custom_type, .. } => {
+                items.push(Item::User(format!("[{custom_type}] {content}")));
+            }
+            EntryKind::BranchSummary { summary, .. } => {
+                items.push(Item::User(format!("[Branch summary]\n{summary}")));
+            }
+            _ => {}
         }
     }
     items

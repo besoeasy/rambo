@@ -57,10 +57,21 @@ pub enum SendMode {
     Queue,
 }
 
+/// Right-hand pane tabs on the Chat page.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ReviewTab {
+    Review,
+    Terminal,
+    Thinking,
+}
+
 #[derive(Clone, PartialEq)]
 pub enum Item {
     User(String),
     Assistant { text: String, streaming: bool },
+    /// Reasoning trace, minimised in the transcript; click opens the
+    /// Thinking tab in the side pane with the full text.
+    Thinking { text: String, done: bool },
     Tool { id: String, name: String, args: String, output: String, running: bool, error: bool },
     Info(String),
 }
@@ -97,7 +108,9 @@ pub struct RamboApp {
     pub page: Page,
     /// Chat-page right split pane (Review/Terminal), collapsible.
     pub review_open: bool,
-    pub review_terminal: bool,
+    pub review_tab: ReviewTab,
+    /// Transcript index of the thinking item shown in the Thinking tab.
+    pub thinking_selected: Option<usize>,
     /// Sessions-by-project picker visibility (chat header).
     pub show_sessions: bool,
     /// Expanded tool-call card ids in the transcript.
@@ -216,7 +229,8 @@ impl RamboApp {
             files,
             page: Page::Chat,
             review_open: true,
-            review_terminal: false,
+            review_tab: ReviewTab::Review,
+            thinking_selected: None,
             show_sessions: false,
             expanded_tools: HashSet::new(),
             terminal,
@@ -359,9 +373,29 @@ impl RamboApp {
         cx.notify();
     }
 
+    /// Close the currently-streaming thinking item (if any) and persist
+    /// its trace as a Custom session entry (replayed in the transcript,
+    /// ignored by model context building).
+    fn finish_thinking(&mut self) {
+        let finished = match self.transcript.last_mut() {
+            Some(Item::Thinking { text, done }) if !*done => {
+                *done = true;
+                Some(text.clone())
+            }
+            _ => None,
+        };
+        if let Some(text) = finished {
+            let _ = self.session.append(rambo_session::EntryKind::Custom {
+                custom_type: "thinking".into(),
+                data: serde_json::json!({ "text": text }),
+            });
+        }
+    }
+
     fn on_agent_event(&mut self, ev: AgentEvent, _cx: &mut Context<Self>) {
         match ev {
             AgentEvent::TextDelta(d) => {
+                self.finish_thinking();
                 if let Some(Item::Assistant { text, streaming }) = self.transcript.last_mut() {
                     if *streaming {
                         text.push_str(&d);
@@ -370,8 +404,21 @@ impl RamboApp {
                 }
                 self.transcript.push(Item::Assistant { text: d, streaming: true });
             }
-            AgentEvent::ThinkingDelta(_) => {}
+            AgentEvent::ThinkingDelta(d) => {
+                let continues = matches!(self.transcript.last(), Some(Item::Thinking { done: false, .. }));
+                if continues {
+                    if let Some(Item::Thinking { text, .. }) = self.transcript.last_mut() {
+                        text.push_str(&d);
+                    }
+                } else {
+                    self.transcript.push(Item::Thinking { text: d, done: false });
+                }
+                if self.review_tab == ReviewTab::Thinking && self.thinking_selected.is_none() {
+                    self.thinking_selected = Some(self.transcript.len() - 1);
+                }
+            }
             AgentEvent::ToolStart { id, name, arguments } => {
+                self.finish_thinking();
                 if let Some(Item::Assistant { streaming, .. }) = self.transcript.last_mut() {
                     *streaming = false;
                 }
@@ -447,6 +494,7 @@ impl RamboApp {
                 self.status = "Verification failed; agent fixing…".into();
             }
             AgentEvent::Done { final_text: _ } => {
+                self.finish_thinking();
                 if let Some(Item::Assistant { streaming, .. }) = self.transcript.last_mut() {
                     *streaming = false;
                 }
@@ -468,6 +516,7 @@ impl RamboApp {
                 );
             }
             AgentEvent::Error(e) => {
+                self.finish_thinking();
                 self.transcript.push(Item::Info(format!("Error: {e}")));
                 self.running = false;
                 self.status = "Error".into();

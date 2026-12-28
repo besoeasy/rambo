@@ -4,7 +4,7 @@
 
 use crate::project::changed_files;
 use crate::theme::*;
-use crate::{Page, RamboApp};
+use crate::{Item, Page, RamboApp, ReviewTab};
 use gpui::prelude::*;
 use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedString, div, px, rgb};
 use rambo_host::default_project;
@@ -32,7 +32,7 @@ fn file_diff_lines(project: &Path, rel: &str) -> Vec<String> {
 
 impl RamboApp {
     pub(crate) fn render_review_pane(&mut self, cx: &mut Context<Self>) -> Div {
-        let on_review = !self.review_terminal;
+        let tab = self.review_tab;
         let header = div()
             .flex()
             .flex_row()
@@ -42,14 +42,20 @@ impl RamboApp {
             .border_b_1()
             .border_color(rgb(BORDER))
             .child(
-                tab_btn("rev-tab-review", "Review", on_review).on_click(cx.listener(|this, _, _, cx| {
-                    this.review_terminal = false;
+                tab_btn("rev-tab-review", "Review", tab == ReviewTab::Review).on_click(cx.listener(|this, _, _, cx| {
+                    this.review_tab = ReviewTab::Review;
                     cx.notify();
                 })),
             )
             .child(
-                tab_btn("rev-tab-terminal", "Terminal", !on_review).on_click(cx.listener(|this, _, _, cx| {
-                    this.review_terminal = true;
+                tab_btn("rev-tab-terminal", "Terminal", tab == ReviewTab::Terminal).on_click(cx.listener(|this, _, _, cx| {
+                    this.review_tab = ReviewTab::Terminal;
+                    cx.notify();
+                })),
+            )
+            .child(
+                tab_btn("rev-tab-thinking", "Thinking", tab == ReviewTab::Thinking).on_click(cx.listener(|this, _, _, cx| {
+                    this.review_tab = ReviewTab::Thinking;
                     cx.notify();
                 })),
             )
@@ -60,10 +66,10 @@ impl RamboApp {
                     cx.notify();
                 })),
             );
-        let body = if self.review_terminal {
-            self.render_review_terminal(cx)
-        } else {
-            self.render_review_files(cx)
+        let body = match tab {
+            ReviewTab::Terminal => self.render_review_terminal(cx),
+            ReviewTab::Thinking => self.render_thinking_pane(cx),
+            ReviewTab::Review => self.render_review_files(cx),
         };
         div()
             .flex()
@@ -213,6 +219,43 @@ impl RamboApp {
                     .child(lines(&tail, 200)),
             )
             .child(div().text_color(rgb(MUTED)).child("Live output from the project shell. Full terminal with input is its own page (rail: Terminal)."))
+    }
+
+    /// Full reasoning trace for the thinking item clicked in the
+    /// transcript (live-updates while it streams). Clicking a minimised
+    /// Thinking row brings this tab forward in the side pane.
+    fn render_thinking_pane(&mut self, _cx: &mut Context<Self>) -> Div {
+        let selected = self
+            .thinking_selected
+            .and_then(|i| self.transcript.get(i))
+            .and_then(|item| match item {
+                Item::Thinking { text, done } => Some((text.clone(), *done)),
+                _ => None,
+            });
+        let mut col = div().flex().flex_col().gap_2().p_2().flex_1().h_full();
+        match selected {
+            Some((text, done)) => {
+                col = col
+                    .child(
+                        div().flex().flex_row().gap_2().items_center()
+                            .child(label("THINKING", ACCENT))
+                            .child(div().text_xs().text_color(rgb(MUTED)).child(if done { "complete" } else { "streaming…" })),
+                    )
+                    .child(
+                        div().id("rev-thinking-scroll").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
+                            .child(div().text_color(rgb(MUTED)).child(lines(&text, 600))),
+                    )
+                    .child(div().text_xs().text_color(rgb(MUTED)).child("Click another Thinking row in chat to switch traces."));
+            }
+            None => {
+                col = col.child(
+                    div().text_color(rgb(MUTED)).child(
+                        "No thinking selected — click a Thinking row in the transcript to read its reasoning here.",
+                    ),
+                );
+            }
+        }
+        col
     }
 
     /// Sessions grouped under their owning project. Opening one also
