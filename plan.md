@@ -119,7 +119,7 @@ Linux-only; desktop integration is left to AppImageLauncher/Gear Lever
 | | Pi | OpenCode | OpenChamber | **Rambo** |
 |---|---|---|---|---|
 | Language | TypeScript | TypeScript/Go | TypeScript web | **Rust** |
-| Surface | TUI + print/JSON/RPC | TUI + desktop | GUI over OpenCode | **GUI only (Tauri)** |
+| Surface | TUI + print/JSON/RPC | TUI + desktop | GUI over OpenCode | **GUI only (GPUI)** |
 | OS | cross-platform | cross-platform | cross-platform | **Linux only** |
 | Distribution | npm, curl installer, Nix | npm, desktop installers | deb/rpm/AppImage | **AppImage only** |
 | Built-in tools | 8 | ~12 + LSP(exp.) | (via OpenCode) | **25+ bundled + host** |
@@ -139,19 +139,19 @@ Linux-only; desktop integration is left to AppImageLauncher/Gear Lever
 | 2 | Primary wedge | Code + system in one GUI; zero-setup bundled toolbox is the moat under it |
 | 3 | Audience | Power users (devs, sysadmins, homelab, technical creators) — *not* general consumers |
 | 4 | Form factor | **GUI only**, no chat CLI product (internal print/JSON/RPC retained for subagents/tests) |
-| 5 | GUI stack | **Tauri 2 + web frontend**, Rust core crates |
+| 5 | GUI stack | **GPUI** (gpui.rs, Zed's Rust GPU UI framework) — pure Rust, no webview |
 | 6 | OS | **Linux only** (Wayland + X11) |
-| 7 | Distribution | **AppImage only**, via **sharun** packaging (not default linuxdeploy — see §12) |
+| 7 | Distribution | **AppImage only**, static/native Rust binary (GPUI), AppDir built with appimagetool (see §12) |
 | 8 | Architectures | **x86_64 + aarch64, both in v1** |
 | 9 | Desktop integration | Left to AppImageLauncher/Gear Lever; `.desktop`+icon ship in AppDir |
 | 10 | Providers v1 | **OpenAI-compatible wire API only** (OpenAI, Ollama, llama.cpp, vLLM, LM Studio, OpenRouter, Groq, …); Anthropic/Gemini/OAuth later behind the same trait |
 | 11 | Config/state | `~/.rambo/` (`settings.json`, `auth.json` 0600, `trust.json`, sessions, plugins, skills, prompts, themes); project `.rambo/` trust-gated |
 | 12 | Permissions | Ordered allow/ask/deny rules; read-only auto-allow, destructive ⇒ ask; deny-by-default without UI |
 | 13 | Plugins | **External processes over JSON-RPC** (any language); no in-process plugin code |
-| 14 | Bundled tools | Pack everything feasible in the AppImage (Rings A+B+C + Python, §6); accept ~500 MB/arch |
+| 14 | Bundled tools | Pack **12 most-needed tools** + Python in the AppImage (§6.2); keep the AppImage lean |
 | 15 | Python | **Bundle embeddable/relocatable Python** (python-build-standalone) for plugins/scripts |
 | 16 | Default project | Opens `/tmp/besoeasy-rambo` when no project is chosen; Open Project dialog/`Ctrl+O`, drag-drop, recents |
-| 17 | GUI panels | Terminal, file showcase, file edit (CodeMirror) are Phase-1 workspace panels |
+| 17 | GUI panels | Terminal, file showcase, file edit are Phase-1 workspace panels (GPUI components) |
 | 18 | Core instructions | Prefer tools + install missing; >500 lines ⇒ module/component; experiments in `/tmp`; after every edit, suggest next steps (§7) |
 
 ---
@@ -188,10 +188,8 @@ rambo-tools    built-in tools (§6), truncation, file-mutation queue
 rambo-host     config/settings, trust, permissions (§8), skills, prompt
                templates, resource discovery, plugin host (§9), MCP client,
                LSP manager, snapshots, git, system tools
-rambo-app      Tauri 2 shell: commands + event streaming to the webview,
-               PTY server for terminal tabs, project/session management
-frontend       web UI (framework decided at Phase 1 start): transcript,
-               composer, Files/Terminal/Changes/System panels (§5)
+rambo-app      GPUI desktop app: windows, panels, transcript/composer,
+               PTY-backed terminal tabs, project/session management (§5)
 ```
 
 Data flow: GUI command → `rambo-host` session → `rambo-agent` loop →
@@ -244,7 +242,7 @@ Layout (dense, keyboard-first):
   (OpenChamber pattern).
 - **Files panel (showcase + edit):** project tree with git decorations,
   fuzzy jump (`Ctrl+P`), syntax-highlighted preview for code/images/PDF/media,
-  **editable CodeMirror 6** tabs (dirty markers, format-on-save, >500-line
+  **editable code editor** tabs (dirty markers, format-on-save, >500-line
   warning, agent-file lock/warn, snapshot-backed saves, diagnostics refresh),
   open-in-external-editor via `xdg-open`.
 - **Terminal panel:** PTY tabs (login bash/zsh/fish via `portable-pty`,
@@ -285,24 +283,49 @@ Layout (dense, keyboard-first):
 
 ### 6.2 Bundled toolbox (inside the AppImage, per arch)
 
-Pinned in `packaging/tools.lock` (name, version, per-arch URL, sha256,
-license). Static release binaries preferred; source builds in the 22.04
-container otherwise; dynamic binaries wrapped by sharun.
+The 12 bundled tools, pinned in `packaging/tools.lock` (name, version, per-arch
+URL, sha256, license). Static release binaries preferred; source builds in
+the 22.04 container otherwise.
 
-| Ring | Tools | ~Size |
+| # | Tool | Why |
 |---|---|---|
-| A — dev core | rg, fd, jq, yq, sqlite3, zstd, 7z, busybox, bat, eza, delta, dust, procs, just, watchexec, tokei, ast-grep, sd, hyperfine, universal-ctags, file (+magic db) | ~80 MB |
-| B — network/media/data | curl, aria2c, ffmpeg+ffprobe (LGPL static), yt-dlp, gh, duckdb, ruff, shellcheck, shfmt, biome, wl-clipboard | ~150 MB |
-| C — crammed extras | pandoc, deno, node LTS, ImageMagick + Ghostscript, rust-analyzer, gopls, typescript-language-server (via bundled node) | ~150 MB |
-| Python | python-build-standalone (relocatable `install_only`) under `usr/lib/rambo/python/` | ~35 MB |
-| Baseline | Tauri+sharun/WebKitGTK + rambo binary | ~90 MB |
-| **Total** | | **~500 MB per arch** |
+| 1 | `rg` | fastest code search for the agent |
+| 2 | `fd` | fast file discovery |
+| 3 | `jq` | JSON processing in scripts/pipelines |
+| 4 | `yq` | YAML config edits (compose, k8s, systemd) |
+| 5 | `curl` | HTTP/API/downloads on bare systems |
+| 6 | `aria2c` | parallel downloads |
+| 7 | `ffmpeg` (+`ffprobe`) | media inspect/convert (LGPL static) |
+| 8 | `sqlite3` | local DB inspection |
+| 9 | `zstd` | fast compression/archives |
+| 10 | `bat` | readable file previews |
+| 11 | `pandoc` | document conversion |
+| 12 | `python3` | bundled python-build-standalone for plugins/scripts |
+
+Estimated total AppImage: **~140–180 MB per arch** (GPUI binary ~60, tools ~70, Python ~35). Everything else (`yt-dlp`, `git`, `gh`, LSP servers,
+`docker`, `make`, `7z`, …) is host-detected and shown on the GUI Tools page.
 
 - **PATH design:** two dirs — `bin/` *prepended* for agent commands
-  (rg, ffmpeg, curl, jq…), `bin/` *appended* as fallback (python3, node,
-  deno, pandoc, magick) so project venvs/toolchains win. GUI terminals always
-  get the untouched host `PATH` + login shell. Python plugins use the bundled
-  interpreter explicitly.
+  (rg, fd, jq, yq, curl, aria2c, ffmpeg, sqlite3, zstd, bat, pandoc), `bin/`
+  *appended* as fallback (`python3`) so project venvs/toolchains win. GUI
+  terminals always get the untouched host `PATH` + login shell. Python plugins
+  use the bundled interpreter explicitly.
+### 6.3 Host tool inventory + install handoff
+
+- On project open and before each agent run (cheap `which`/version scan),
+  Rambo builds a registry of available tools on the user's computer:
+  language toolchains (rustc, cargo, node, npm, bun, python3, go, java, gcc,
+  clang), VCS (git, gh, git-lfs), build/make, containers (docker, podman,
+  kubectl), media (ffmpeg), search (rg, fd, ast-grep), package managers, and
+  LSP servers (rust-analyzer, gopls, clangd, pyright, tsserver), with paths
+  and versions. Shown on the GUI Tools page (bundled / host / missing).
+- **Install handoff tool** `install_tool(name)` + UI dialog: identifies the
+  missing tool, emits a single copyable install command for the detected
+  distro (e.g. `sudo dnf install -y ripgrep` or `curl … | sh`), pauses the
+  turn in "waiting for user" state; the user can copy/run it, then clicks
+  **Done, rescan** (or Cancel). Rambo rescans, registers the tool, and
+  continues. The agent can also ask for the command via `tools.require()`
+  before running a pipeline.
 - **Host-detected, not bundled:** git, docker/podman daemons, clangd, pyright,
   most formatters/LSPs, browsers. GUI Tools page shows bundled vs host +
   versions + missing-tool install hints per distro.
@@ -322,10 +345,12 @@ container otherwise; dynamic binaries wrapped by sharun.
 Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 
 1. **Prefer using tools. Install any tools/software you may need.**
-   Order: bundled tools → host-detected tools → install missing
-   (auto-detected distro package manager, permission-gated; or pinned static
-   binary via curl/aria2c into `~/.rambo/tools/bin`, checksum-verified) →
-   only then ask the user. Act and verify with tools instead of narrating.
+   Order: bundled tools → host tools (scan §6.3) → if missing, call
+   `install_tool`: Rambo shows the user a **one-liner install command**
+   (detected package manager: apt/dnf/pacman/zypper/apk) in the GUI, **pauses
+   the agent**, and waits for the user to run it; on resume Rambo rescans the
+   host tool inventory and continues (or reports still-missing). Act and
+   verify with tools instead of narrating.
 2. **Anything over 500 lines becomes a module or component.** Write/edit
    tools warn at 500+ lines; split proactively by responsibility.
 3. **Use `/tmp/` for any code and experiments; keep the project directory
@@ -365,7 +390,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
   sandbox. Permission rules are a heuristic gate, not a security boundary;
   `bwrap` sandbox mode is a later phase (§14).
 - **Env scrubbing:** agent-spawned host commands get AppImage env pollution
-  (`LD_LIBRARY_PATH`, sharun vars) stripped.
+  (`LD_LIBRARY_PATH`, AppImage runtime vars) stripped.
 
 ---
 
@@ -438,21 +463,20 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 
 ## 12. Packaging and distribution (AppImage only)
 
-- **Tool:** **sharun/lib4bin**, not Tauri's default linuxdeploy bundling —
-  the default bundler currently produces AppImages that fail on newer
-  distros (bundled old wayland/webkit vs host Mesa ⇒ `EGL_BAD_PARAMETER`
-  blank windows; GitButler switched to sharun for the same reason).
+- **Tool:** plain AppDir + `appimagetool` (GPUI has no WebKit/webview to
+  bundle — the binary links host graphics stack: Vulkan/Wayland/X11).
+  Static/dynamic deps resolved with linuxdeploy or a curated exclude list
+  (no display-stack over-bundling); smoke test on Arch/Fedora/Ubuntu.
 - **Build env:** Ubuntu 22.04 containers (glibc 2.35 baseline) per arch;
   native x86_64 + aarch64 CI runners. `scripts/build-appimage.sh` is
-  reproducible: cargo release → frontend build → sharun stage → appimagetool.
+  reproducible: cargo release → stage AppDir (binary + tools + python + desktop/icon/licenses) → appimagetool.
 - **AppDir:** `usr/bin/rambo`, `usr/lib/rambo/{bin,python}`,
   `usr/share/applications/rambo.desktop`, hicolor icon (SVG + 256px PNG),
   `usr/share/rambo/licenses/`.
 - **Updates:** embedded zsync update info
   (`gh-releases-zsync|…|latest|Rambo-*-x86_64.AppImage.zsync`); AppImageUpdate
   /Gear Lever delta updates. In-app "check for updates" spawns
-  `appimage-update` if present, else opens the release page. Tauri updater
-  not used. Release assets: `Rambo-<version>-<arch>.AppImage` + `.zsync` +
+  `appimage-update` if present, else opens the release page. No framework updater. Release assets: `Rambo-<version>-<arch>.AppImage` + `.zsync` +
   `SHA256SUMS`. GPG signing later.
 - **Fallbacks:** no-FUSE ⇒ `--appimage-extract-and-run` (documented).
   Smoke test each build by extracting and launching under Xvfb.
@@ -475,7 +499,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 | Phase | Deliverable | Acceptance |
 |---|---|---|
 | **0 — Core skeleton** | Workspace (`rambo-ai/agent/session/tools/host`), OpenAI-compat streaming provider, agent loop with steering/abort, JSONL tree sessions, fake-provider tests | `cargo test` green offline; streams text + tool calls from a local mock server |
-| **1 — GUI MVP + packaging** | Tauri shell: transcript/composer, sessions sidebar (tree graph), permission dialogs, Changes/snapshots, **Files panel (showcase + CodeMirror edit)**, **Terminal panel (PTY tabs)**, project open + default `/tmp/besoeasy-rambo`, core instructions (§7), Tier-1 coding tools, **sharun AppImage pipeline (dual-arch) from day one** | Fix a bug end-to-end in the GUI against Ollama/OpenAI; AppImage launches on a bare container; bundled-tools check green |
+| **1 — GUI MVP + packaging** | GPUI app: transcript/composer, sessions sidebar (tree graph), permission dialogs, Changes/snapshots, **Files panel (showcase + edit)**, **Terminal panel (PTY tabs)**, project open + default `/tmp/besoeasy-rambo`, core instructions (§7), Tier-1 coding tools, **AppImage pipeline (dual-arch) from day one** | Fix a bug end-to-end in the GUI against Ollama/OpenAI; AppImage launches on a bare container; bundled-tools check green |
 | **2 — Code intelligence + system wedge** | LSP manager + diagnostics-after-edit, tree-sitter outline/repo-map, verify loop (build/test/lint/format), git tools, todos, `question`, background subagents + presets (`build/plan/explore/general/reviewer`), System panel + investigation tools + config dry-run/rollback | Agent self-corrects type errors without being told; "service down → diagnosis → fix → rollback path" completable in GUI |
 | **3 — Extensibility** | Plugin host (§9) + example plugins (Rust, Python-on-bundled) + GUI plugin management, MCP client (stdio/HTTP/OAuth), `codemode`, `tool_search`, skills + prompt templates full pass | Third-party Python plugin adds a tool + a `tool_call` hook with zero rambo changes; 100+ tool catalog stays usable via deferred loading |
 | **4 — Scale & polish** | Anthropic/Gemini providers + OAuth, virtual/router models, multi-run compare + Fusion, session goals, changes walkthrough, preview/attach-context, web/server mode (same frontend over axum+WS), `bwrap` sandbox mode, local-model panel, browser tool (host Chromium), themes/i18n | Long-running multi-agent tasks visible and steerable; optional encrypted remote access |
@@ -487,8 +511,8 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 | Risk | Mitigation |
 |---|---|
 | Scope (GUI + core + 30 tools + plugins) | Phased plan; Phase 1 ships a usable agent; toolbox grows via `tools.lock` |
-| Tauri/WebKitGTK AppImage breakage on new distros | sharun packaging (§12); test matrix Arch/Fedora/Ubuntu × Wayland/X11 |
-| ~500 MB AppImage | zsync deltas; honest positioning ("everything bundled") |
+| GPUI binary links host graphics stack (Wayland/X11/Vulkan) | exclude display-stack libs from AppDir; test matrix Arch/Fedora/Ubuntu × Wayland/X11 |
+| AppImage size | 12 curated tools (~150 MB); zsync deltas |
 | aarch64 tool availability (aria2/curl…) | Source builds in arm64 containers; per-tool sha256 gate in `tools.lock` |
 | GPL/AGPL bundled tools (pandoc, Ghostscript) | License notices in AppDir + GUI; ffmpeg LGPL build chosen |
 | Python/ImageMagick relocation inside AppImage | Relocatable python-build-standalone layout; `MAGICK_CONFIGURE_PATH` in AppRun; bare-container tests |
@@ -504,13 +528,11 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 - OpenCode — https://opencode.ai · https://github.com/anomalyco/opencode
 - OpenChamber — https://github.com/openchamber/openchamber · https://openchamber.dev
 - Agent Skills spec — https://agentskills.io/specification
-- sharun (AppImage packaging) — https://github.com/VHSgunzo/sharun
+- GPUI — https://gpui.rs · https://github.com/zed-industries/gpui
 - AppImage best practices — https://docs.appimage.org/reference/best-practices.html
 
 ## 17. Open questions (decide at Phase-1 start)
 
-1. Frontend framework: SvelteKit vs React (recommendation: Svelte + Tailwind +
-   CodeMirror 6 + xterm.js; decide before UI build).
-2. Terminal widget: xterm.js (v1 default) vs libghostty-vt (OpenChamber).
-3. aarch64 CI: native arm64 runners vs container/QEMU builds for source-built tools.
-4. AppImage signing (GPG) timeline; model catalog defaults in GUI picker.
+1. GPUI terminal widget: build on `alacritty_terminal` or a gpui terminal crate.
+2. aarch64 CI: native arm64 runners vs container/QEMU builds for source-built tools.
+3. AppImage signing (GPG) timeline; model catalog defaults in GUI picker.
