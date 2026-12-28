@@ -400,7 +400,7 @@ impl RamboApp {
                                 .border_1()
                                 .border_color(rgb(if is_active { BORDER_HI } else { BORDER }))
                                 .hover(|s| s.bg(rgb(PANEL2)))
-                                .text_color(rgb(if is_active { TEXT } else { 0xb8c0cf }))
+                                .text_color(rgb(if is_active { TEXT } else { MUTED }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.show_sessions = false;
                                     this.open_session(spath.clone(), cx);

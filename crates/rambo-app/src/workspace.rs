@@ -101,7 +101,7 @@ impl RamboApp {
                     .bg(rgb(PANEL))
                     .border_t_1()
                     .border_color(rgb(BORDER))
-                    .child(div().font_family("monospace").text_color(rgb(ACCENT)).child("$"))
+                    .child(div().font_family("monospace").text_color(rgb(MUTED)).child("$"))
                     .child(
                         div()
                             .flex_1()
@@ -519,10 +519,10 @@ fn tool_row(t: &rambo_tools::system::HostTool) -> Div {
         )
         .child(
             div()
-                .w(px(200.))
+                .w(px(230.))
                 .text_xs()
                 .text_color(rgb(MUTED))
-                .child(truncate(&t.version.replace('\n', " "), 34)),
+                .child(truncate(&t.version.replace('\n', " "), 30)),
         )
         .child(
             div()

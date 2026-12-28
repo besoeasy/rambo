@@ -224,14 +224,14 @@ impl RamboApp {
                     .pr_2()
                     .rounded_md()
                     .border_l_2()
-                    .border_color(rgb(if selected { ACCENT } else { PANEL }))
+                    .border_color(rgb(if selected { TEXT } else { PANEL }))
                     .bg(rgb(if selected { PANEL2 } else { PANEL }))
                     .hover(|s| s.bg(rgb(PANEL2)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_file(&open_rel, cx)))
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(if selected { TEXT } else { 0xb8c0cf }))
+                            .text_color(rgb(if selected { TEXT } else { MUTED }))
                             .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
                             .child(SharedString::from(name.clone())),
                     ),

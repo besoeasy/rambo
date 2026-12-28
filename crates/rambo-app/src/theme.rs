@@ -5,22 +5,24 @@ use gpui::{
 };
 use gpui_component::text::TextViewStyle;
 
-// Surfaces, darkest to lightest: DARK (wells/inputs, code) < BG (page)
-// < PANEL (chrome) < PANEL2 (rows) < HOVER (hover/selected).
-pub(crate) const DARK: u32 = 0x0b0e13;
-pub(crate) const BG: u32 = 0x0f1218;
-pub(crate) const PANEL: u32 = 0x151921;
-pub(crate) const PANEL2: u32 = 0x1b202a;
-pub(crate) const HOVER: u32 = 0x242b37;
-pub(crate) const BORDER: u32 = 0x2b3240;
-pub(crate) const BORDER_HI: u32 = 0x3a4354;
-pub(crate) const TEXT: u32 = 0xd6dbe5;
-pub(crate) const MUTED: u32 = 0x8a93a5;
-pub(crate) const ACCENT: u32 = 0x7aa2f7;
-pub(crate) const ACCENT_HI: u32 = 0x9ab9fa;
-pub(crate) const GREEN: u32 = 0x9ece6a;
-pub(crate) const YELLOW: u32 = 0xe0af68;
-pub(crate) const RED: u32 = 0xf7768e;
+// Monochrome surface ramp inspired by Apple/Vercel dark UI:
+// DARK (wells/code) < BG (page) < PANEL (chrome/cards) < PANEL2 (rows)
+// < HOVER (hover/selected). Accent is reserved for focus, links and
+// small status marks; primary actions are white like Vercel's CTA.
+pub(crate) const DARK: u32 = 0x050506;
+pub(crate) const BG: u32 = 0x09090b;
+pub(crate) const PANEL: u32 = 0x111113;
+pub(crate) const PANEL2: u32 = 0x18181b;
+pub(crate) const HOVER: u32 = 0x232327;
+pub(crate) const BORDER: u32 = 0x27272a;
+pub(crate) const BORDER_HI: u32 = 0x3f3f46;
+pub(crate) const TEXT: u32 = 0xfafafa;
+pub(crate) const MUTED: u32 = 0xa1a1aa;
+pub(crate) const ACCENT: u32 = 0x3291ff;
+pub(crate) const ACCENT_HI: u32 = 0x64b5ff;
+pub(crate) const GREEN: u32 = 0x4ade80;
+pub(crate) const YELLOW: u32 = 0xfbbf24;
+pub(crate) const RED: u32 = 0xf87171;
 
 /// Spacing scale (px): use for page padding / gaps instead of ad-hoc
 /// values — 4 (XS, icon-label), 8 (SM, rows), 12 (MD, page padding),
@@ -39,7 +41,8 @@ pub(crate) const SP_LG: f32 = 16.;
 /// value is the neutral secondary button.
 pub(crate) fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, bg: u32) -> Stateful<Div> {
     let (fill, fg, border, hover_fill, hover_fg) = match bg {
-        ACCENT => (ACCENT, DARK, ACCENT, ACCENT_HI, DARK),
+        // Vercel-style primary CTA: crisp white on near-black.
+        ACCENT => (TEXT, BG, TEXT, 0xe4e4e7, BG),
         GREEN => (PANEL2, GREEN, BORDER, HOVER, GREEN),
         RED => (PANEL2, RED, BORDER, HOVER, RED),
         YELLOW => (PANEL2, YELLOW, BORDER, HOVER, YELLOW),
@@ -47,10 +50,11 @@ pub(crate) fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, bg: 
     };
     div()
         .id(id)
-        .px_2()
+        .px_3()
         .py_1()
         .rounded_md()
         .cursor_pointer()
+        .font_weight(FontWeight::MEDIUM)
         .bg(rgb(fill))
         .hover(move |s| s.bg(rgb(hover_fill)).text_color(rgb(hover_fg)))
         .text_color(rgb(fg))
@@ -68,9 +72,9 @@ pub(crate) fn tab_btn(id: &'static str, label: &'static str, active: bool) -> St
         .cursor_pointer()
         .hover(|s| s.text_color(rgb(TEXT)))
         .text_color(rgb(if active { TEXT } else { MUTED }))
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+        .font_weight(if active { FontWeight::MEDIUM } else { FontWeight::NORMAL })
         .border_b_2()
-        .border_color(rgb(if active { ACCENT } else { PANEL }))
+        .border_color(rgb(if active { TEXT } else { PANEL }))
         .child(label)
 }
 
@@ -78,7 +82,7 @@ pub(crate) fn tab_btn(id: &'static str, label: &'static str, active: bool) -> St
 /// tiny label under it and a soft highlight on the active page.
 pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], label: &str, active: bool, badge: bool) -> Stateful<Div> {
     let color = if active { TEXT } else { MUTED };
-    let icon_color = if active { ACCENT } else { MUTED };
+    let icon_color = if active { TEXT } else { MUTED };
     let mut label_row = div()
         .flex()
         .flex_row()
@@ -105,6 +109,8 @@ pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], label: &str, activ
         .rounded_md()
         .cursor_pointer()
         .bg(rgb(if active { PANEL2 } else { PANEL }))
+        .border_1()
+        .border_color(rgb(if active { BORDER } else { PANEL }))
         .hover(|s| s.bg(rgb(PANEL2)))
         .child(inner)
 }
@@ -118,11 +124,11 @@ pub(crate) fn pill(id: &'static str, text: String) -> Stateful<Div> {
         .rounded_md()
         .cursor_pointer()
         .text_xs()
-        .text_color(rgb(TEXT))
+        .text_color(rgb(MUTED))
         .bg(rgb(PANEL))
         .border_1()
         .border_color(rgb(BORDER))
-        .hover(|s| s.bg(rgb(PANEL2)).border_color(rgb(BORDER_HI)))
+        .hover(|s| s.text_color(rgb(TEXT)).bg(rgb(PANEL2)).border_color(rgb(BORDER_HI)))
         .child(text)
 }
 
@@ -141,7 +147,7 @@ pub(crate) fn chat_markdown_style() -> TextViewStyle {
         })
         .code_block(code)
         .inline_code(HighlightStyle {
-            color: Some(rgb(ACCENT).into()),
+            color: Some(rgb(TEXT).into()),
             background_color: Some(rgb(PANEL2).into()),
             ..Default::default()
         });
@@ -189,13 +195,13 @@ pub(crate) fn cursor_text(text: &str, cursor: usize) -> String {
 /// One unified-diff line, tinted by kind (+ green, - red, @@ blue).
 pub(crate) fn diff_line_div(line: &str) -> Div {
     let (color, bg): (u32, u32) = if line.starts_with('+') && !line.starts_with("+++") {
-        (GREEN, 0x16200f)
+        (GREEN, 0x102418)
     } else if line.starts_with('-') && !line.starts_with("---") {
-        (RED, 0x26141a)
+        (RED, 0x2a1418)
     } else if line.starts_with("@@") {
-        (ACCENT, 0x10151f)
+        (ACCENT, 0x111827)
     } else {
-        (MUTED, 0x0d1015)
+        (MUTED, 0x0b0b0d)
     };
     div()
         .w_full()

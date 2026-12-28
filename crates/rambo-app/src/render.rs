@@ -16,9 +16,12 @@ impl RamboApp {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .border_l_2()
-                .border_color(rgb(ACCENT))
-                .pl_3()
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .bg(rgb(PANEL))
+                .border_1()
+                .border_color(rgb(BORDER))
                 .child(div().text_xs().text_color(rgb(MUTED)).child("You"))
                 .child(div().text_color(rgb(TEXT)).child(lines(t, 200))),
             Item::Assistant { text, streaming } => div()
@@ -309,10 +312,10 @@ impl RamboApp {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .bg(rgb(PANEL2))
+                    .bg(rgb(PANEL))
                     .border_1()
                     .border_color(rgb(BORDER))
-                    .hover(|s| s.bg(rgb(HOVER)).border_color(rgb(BORDER_HI)))
+                    .hover(|s| s.bg(rgb(PANEL2)).border_color(rgb(BORDER_HI)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_sessions = !this.show_sessions;
                         cx.notify();
@@ -431,7 +434,7 @@ impl RamboApp {
                                 .bg(rgb(PANEL))
                                 .border_1()
                                 .border_color(rgb(BORDER))
-                                .rounded_md(),
+                                .rounded_lg(),
                         )
                         .child(pills),
                 ),
@@ -464,21 +467,19 @@ impl RamboApp {
             .border_color(rgb(BORDER))
             .child(
                 div()
-                    .w(px(30.))
-                    .h(px(30.))
+                    .w(px(28.))
+                    .h(px(28.))
                     .mb_2()
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_md()
-                    .bg(rgb(PANEL2))
-                    .border_1()
-                    .border_color(rgb(BORDER))
+                    .bg(rgb(TEXT))
                     .child(
                         div()
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(ACCENT))
+                            .text_color(rgb(BG))
                             .child("R"),
                     ),
             );

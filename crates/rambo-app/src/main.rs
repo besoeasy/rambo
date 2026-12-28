@@ -782,8 +782,8 @@ fn main() {
         gpui_component::theme::Theme::update(cx, |t| {
             t.font_size = px(14.);
             t.mono_font_size = px(13.);
-            t.radius = px(6.);
-            t.radius_lg = px(8.);
+            t.radius = px(8.);
+            t.radius_lg = px(12.);
             let c = &mut t.colors;
             c.background = rgb(theme::BG).into();
             c.foreground = rgb(theme::TEXT).into();
