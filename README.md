@@ -31,8 +31,11 @@ OpenChamber), and decision log.
   `curl`, `aria2c`, `ffmpeg`/`ffprobe`, `sqlite3`, `zstd`, `bat`, `pandoc`,
   `python3` (python-build-standalone). Everything else is host-detected and
   listed with paths/versions on the Tools page.
-- **Core instructions** — prefer tools + install what's missing; files over
-  500 lines become modules; experiments in `/tmp`; after every edit suggest
+- **Core instructions** — prefer installed tools; scratch work in `/tmp`;
+  missing runtimes run in Podman (`--rm --network host`, containers named
+  `rambo-<project>-<random-id>`) instead of polluting the host, with host
+  installs only via the user-approved handoff when containers are too
+  slow; files over 500 lines become modules; after every edit suggest
   next steps.
 - **Plugins** — out-of-process JSON-RPC over stdio (any language). See
   [`examples/plugins/hello`](examples/plugins/hello).

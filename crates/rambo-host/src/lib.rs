@@ -188,6 +188,9 @@ mod tests {
         assert!(p.contains("500 lines"));
         assert!(p.contains("/tmp/"));
         assert!(p.contains("install_tool"));
+        assert!(p.contains("podman run --rm --network host"));
+        assert!(p.contains("rambo-<project>-<random-id>"));
+        assert!(p.contains("/tmp/rambo/<session>/"));
     }
 
     #[tokio::test]

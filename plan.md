@@ -390,7 +390,7 @@ Estimated total AppImage: **~140–180 MB per arch** (GPUI binary ~60, tools ~70
 
 Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 
-1. **Prefer using tools. Install any tools/software you may need.**
+1. **Prefer using tools — installed first, containers before host installs (§7.5).**
    Order: bundled tools → host tools (scan §6.3) → if missing, call
    `install_tool`: Rambo shows the user a **one-liner install command**
    (detected package manager: apt/dnf/pacman/zypper/apk) in the GUI, **pauses
@@ -404,6 +404,15 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
    back to `~/.rambo/cache/` (tmpfs is RAM-sized).
 4. **After every edit, suggest what to do next** — concrete follow-ups
    (run tests, split file, commit), rendered in the GUI as clickable chips.
+5. **Keep the host clean; containers over installs.** Prefer installed
+   (bundled/host) tools and `/tmp/rambo/<session>/` scratch space. A
+   missing runtime/tool runs in Podman instead of a host install:
+   `podman run --rm --network host --name rambo-<project>-<random-id>
+   -v "$PWD:/work" -w /work docker.io/library/node:lts …` (always `--rm`,
+   always that name pattern, host networking so ports/localhost behave
+   natively, mount only the project). Host installs are the exception:
+   if the project is large or Podman is unreasonably slow, tell the user
+   what to install (or use the `install_tool` handoff) instead.
 
 ---
 
