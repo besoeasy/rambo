@@ -177,7 +177,7 @@ impl RamboApp {
             let (cw, ch) = cell_size(window);
             self.term_metrics = (cw, ch);
             let vp = window.viewport_size();
-            let avail_w = (f32::from(vp.width) - 56. - 32.).max(160.);
+            let avail_w = (f32::from(vp.width) - 64. - 32.).max(160.);
             let avail_h = (f32::from(vp.height) - 170.).max(120.);
             let cols = ((avail_w / cw) as usize).clamp(20, 400);
             let rows = ((avail_h / ch) as usize).clamp(5, 200);
@@ -258,10 +258,10 @@ impl RamboApp {
     }
 
     fn term_cell_at(&self, pos: gpui::Point<gpui::Pixels>) -> CellPos {
-        // Grid origin in window coords: rail 56 + page pad 12 + grid pad 8;
+        // Grid origin in window coords: rail 64 + page pad 12 + grid pad 8;
         // header 28 + page pad 12 + gap 8 + grid pad 8.
         let (cw, ch) = self.term_metrics;
-        let col = ((f32::from(pos.x) - 76.) / cw.max(1.)).max(0.) as usize;
+        let col = ((f32::from(pos.x) - 84.) / cw.max(1.)).max(0.) as usize;
         let row = ((f32::from(pos.y) - 56.) / ch.max(1.)).max(0.) as usize;
         let max_row = self.vt_rows.len().saturating_sub(1);
         CellPos { row: row.min(max_row), col }

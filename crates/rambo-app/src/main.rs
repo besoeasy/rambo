@@ -12,7 +12,7 @@ mod theme;
 mod workspace;
 
 use gates::{InstallGateTool, InstallPrompt, PermissionPrompt, PermissionTool, QuestionPrompt, QuestionTool};
-use gpui::{App, AppContext, Bounds, Context, FocusHandle, KeyBinding, Window, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, Bounds, Context, FocusHandle, KeyBinding, Window, WindowBounds, WindowOptions, px, rgb, size};
 use palette::{CloseOverlay, OpenFilesPalette, OpenPalette, SwitchChanges, SwitchChat, SwitchFiles, SwitchSettings, SwitchSystem, SwitchTerminal, SwitchTools};
 use gpui_platform::application;
 use rambo_agent::{Agent, AgentEvent, Tool};
@@ -772,9 +772,55 @@ fn main() {
 
     application().run(move |cx: &mut App| {
         gpui_component::init(cx);
-        // Match our dark palette: component theme defaults to light,
-        // which made the composer render as a glaring white box.
+        // Match our dark palette and density so component inputs, menus and
+        // markdown render inside the app rather than a stock light theme.
         gpui_component::theme::Theme::change(gpui_component::theme::ThemeMode::Dark, None, cx);
+        gpui_component::theme::Theme::update(cx, |t| {
+            t.font_size = px(14.);
+            t.mono_font_size = px(13.);
+            t.radius = px(6.);
+            t.radius_lg = px(8.);
+            let c = &mut t.colors;
+            c.background = rgb(theme::BG).into();
+            c.foreground = rgb(theme::TEXT).into();
+            c.border = rgb(theme::BORDER).into();
+            c.input = rgb(theme::BORDER).into();
+            c.muted = rgb(theme::PANEL2).into();
+            c.muted_foreground = rgb(theme::MUTED).into();
+            c.accent = rgb(theme::HOVER).into();
+            c.accent_foreground = rgb(theme::TEXT).into();
+            c.primary = rgb(theme::ACCENT).into();
+            c.primary_foreground = rgb(theme::DARK).into();
+            c.primary_hover = rgb(theme::ACCENT_HI).into();
+            c.primary_active = rgb(theme::ACCENT).into();
+            c.secondary = rgb(theme::PANEL2).into();
+            c.secondary_foreground = rgb(theme::TEXT).into();
+            c.secondary_hover = rgb(theme::HOVER).into();
+            c.secondary_active = rgb(theme::HOVER).into();
+            c.danger = rgb(theme::RED).into();
+            c.danger_foreground = rgb(theme::DARK).into();
+            c.success = rgb(theme::GREEN).into();
+            c.warning = rgb(theme::YELLOW).into();
+            c.info = rgb(theme::ACCENT).into();
+            c.caret = rgb(theme::ACCENT).into();
+            c.ring = rgb(theme::ACCENT).into();
+            c.link = rgb(theme::ACCENT).into();
+            c.link_hover = rgb(theme::ACCENT_HI).into();
+            c.link_active = rgb(theme::ACCENT_HI).into();
+            c.list = rgb(theme::PANEL).into();
+            c.list_hover = rgb(theme::PANEL2).into();
+            c.list_active = rgb(theme::PANEL2).into();
+            c.list_active_border = rgb(theme::ACCENT).into();
+            c.list_highlight_foreground = rgb(theme::ACCENT).into();
+            c.popover = rgb(theme::PANEL).into();
+            c.popover_foreground = rgb(theme::TEXT).into();
+            c.scrollbar_thumb = rgb(theme::BORDER_HI).into();
+            c.scrollbar_thumb_hover = rgb(theme::MUTED).into();
+            c.table = rgb(theme::PANEL).into();
+            c.table_head = rgb(theme::PANEL2).into();
+            c.table_head_foreground = rgb(theme::TEXT).into();
+            c.table_hover = rgb(theme::PANEL2).into();
+        });
         cx.bind_keys([
             KeyBinding::new("ctrl-1", SwitchChat, None),
             KeyBinding::new("ctrl-2", SwitchFiles, None),

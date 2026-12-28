@@ -1,6 +1,9 @@
 use crate::icons::icon;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, FontWeight, InteractiveElement, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    Div, ElementId, FontWeight, HighlightStyle, InteractiveElement, SharedString, Stateful, StyleRefinement, div, px, rems, rgb,
+};
+use gpui_component::text::TextViewStyle;
 
 // Surfaces, darkest to lightest: DARK (wells/inputs, code) < BG (page)
 // < PANEL (chrome) < PANEL2 (rows) < HOVER (hover/selected).
@@ -31,21 +34,28 @@ pub(crate) const SP_MD: f32 = 12.;
 #[allow(dead_code)]
 pub(crate) const SP_LG: f32 = 16.;
 
-/// Neutral ghost button; the accent colour is reserved for primary
-/// actions (passed as `bg == ACCENT`).
+/// Button tones: `bg` names the intent. ACCENT is the primary filled
+/// action; GREEN / RED / YELLOW are quiet tinted actions; any other
+/// value is the neutral secondary button.
 pub(crate) fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, bg: u32) -> Stateful<Div> {
-    let primary = bg == ACCENT;
+    let (fill, fg, border, hover_fill, hover_fg) = match bg {
+        ACCENT => (ACCENT, DARK, ACCENT, ACCENT_HI, DARK),
+        GREEN => (PANEL2, GREEN, BORDER, HOVER, GREEN),
+        RED => (PANEL2, RED, BORDER, HOVER, RED),
+        YELLOW => (PANEL2, YELLOW, BORDER, HOVER, YELLOW),
+        _ => (PANEL2, TEXT, BORDER, HOVER, TEXT),
+    };
     div()
         .id(id)
         .px_2()
         .py_1()
         .rounded_md()
         .cursor_pointer()
-        .bg(rgb(if primary { ACCENT } else { PANEL2 }))
-        .hover(|s| s.bg(rgb(if primary { ACCENT_HI } else { HOVER })))
-        .text_color(rgb(if primary { DARK } else { TEXT }))
+        .bg(rgb(fill))
+        .hover(move |s| s.bg(rgb(hover_fill)).text_color(rgb(hover_fg)))
+        .text_color(rgb(fg))
         .border_1()
-        .border_color(rgb(if primary { ACCENT } else { BORDER }))
+        .border_color(rgb(border))
         .child(label.into())
 }
 
@@ -65,9 +75,10 @@ pub(crate) fn tab_btn(id: &'static str, label: &'static str, active: bool) -> St
 }
 
 /// Icon-rail page button (Variant C shell): embedded SVG icon with a
-/// tiny label under it and an accent bar on the active page.
+/// tiny label under it and a soft highlight on the active page.
 pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], label: &str, active: bool, badge: bool) -> Stateful<Div> {
     let color = if active { TEXT } else { MUTED };
+    let icon_color = if active { ACCENT } else { MUTED };
     let mut label_row = div()
         .flex()
         .flex_row()
@@ -82,21 +93,19 @@ pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], label: &str, activ
         .flex_col()
         .items_center()
         .gap_1()
-        .child(icon(data, color, 17.))
+        .child(icon(data, icon_color, 17.))
         .child(label_row);
     div()
         .id(id)
-        .w(px(48.))
-        .h(px(52.))
+        .w(px(56.))
+        .h(px(50.))
         .flex()
         .items_center()
         .justify_center()
         .rounded_md()
         .cursor_pointer()
-        .border_l_2()
-        .border_color(rgb(if active { ACCENT } else { PANEL }))
-        .bg(rgb(if active { HOVER } else { PANEL }))
-        .hover(|s| s.bg(rgb(HOVER)))
+        .bg(rgb(if active { PANEL2 } else { PANEL }))
+        .hover(|s| s.bg(rgb(PANEL2)))
         .child(inner)
 }
 
@@ -110,11 +119,32 @@ pub(crate) fn pill(id: &'static str, text: String) -> Stateful<Div> {
         .cursor_pointer()
         .text_xs()
         .text_color(rgb(TEXT))
-        .bg(rgb(DARK))
+        .bg(rgb(PANEL))
         .border_1()
         .border_color(rgb(BORDER))
         .hover(|s| s.bg(rgb(PANEL2)).border_color(rgb(BORDER_HI)))
         .child(text)
+}
+
+/// Compact markdown style for the chat transcript (gpui-component
+/// TextView is tuned for documentation pages by default).
+pub(crate) fn chat_markdown_style() -> TextViewStyle {
+    let mut code = StyleRefinement::default();
+    code = code.p_3().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER));
+    TextViewStyle::default()
+        .paragraph_gap(rems(0.5))
+        .heading_font_size(|level, _base| match level {
+            1 => px(20.),
+            2 => px(17.),
+            3 => px(15.),
+            _ => px(14.),
+        })
+        .code_block(code)
+        .inline_code(HighlightStyle {
+            color: Some(rgb(ACCENT).into()),
+            background_color: Some(rgb(PANEL2).into()),
+            ..Default::default()
+        })
 }
 
 pub(crate) fn lines(text: &str, max_lines: usize) -> Div {

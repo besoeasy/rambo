@@ -20,7 +20,7 @@ impl RamboApp {
                 .border_color(rgb(ACCENT))
                 .pl_3()
                 .child(div().text_xs().text_color(rgb(MUTED)).child("You"))
-                .child(lines(t, 200)),
+                .child(div().text_color(rgb(TEXT)).child(lines(t, 200))),
             Item::Assistant { text, streaming } => div()
                 .flex()
                 .flex_col()
@@ -31,18 +31,21 @@ impl RamboApp {
                     // Plain while streaming (cheap, no reparse churn);
                     // completed answers render as Markdown (GFM via
                     // gpui-component TextView — spike-verified).
-                    lines(text, 200)
+                    div().text_color(rgb(TEXT)).child(lines(text, 200))
                 } else {
-                    div().child(gpui_component::text::TextView::markdown(
-                        SharedString::from(format!("md-{idx}")),
-                        SharedString::from(text.clone()),
-                    ))
+                    div().w_full().child(
+                        gpui_component::text::TextView::markdown(
+                            SharedString::from(format!("md-{idx}")),
+                            SharedString::from(text.clone()),
+                        )
+                        .style(chat_markdown_style()),
+                    )
                 }),
             Item::Thinking { text, done } => {
                 // Minimised by default; clicking opens the full trace in
                 // the side pane's Thinking tab.
                 let selected = self.thinking_selected == Some(idx);
-                div().child(
+                div().pl_3().child(
                 div()
                     .id(ElementId::from(SharedString::from(format!("thinking-{idx}"))))
                     .cursor_pointer()
@@ -53,9 +56,8 @@ impl RamboApp {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .bg(rgb(if selected { PANEL2 } else { PANEL }))
-                    .border_1()
-                    .border_color(rgb(BORDER))
+                    .when(selected, |d| d.bg(rgb(PANEL2)))
+                    .when(!selected, |d| d.hover(|s| s.bg(rgb(PANEL))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.thinking_selected = Some(idx);
                         this.review_tab = ReviewTab::Thinking;
@@ -97,8 +99,12 @@ impl RamboApp {
                             .flex_row()
                             .gap_2()
                             .items_center()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .hover(|s| s.bg(rgb(PANEL)))
                             .child(icon(icon_data, icon_color, 14.))
-                            .child(SharedString::from(name.clone()))
+                            .child(div().font_weight(FontWeight::MEDIUM).child(SharedString::from(name.clone())))
                             .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(summary))
                             .child(icon(if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, MUTED, 14.))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -112,31 +118,39 @@ impl RamboApp {
                     );
                 if expanded {
                     card = card
-                        .child(div().text_color(rgb(MUTED)).child(truncate(args, 300)))
+                        .child(div().px_2().font_family("monospace").text_xs().text_color(rgb(MUTED)).child(truncate(args, 300)))
                         .child(
                             div().p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                                .font_family("monospace").text_xs()
                                 .child(lines(output, 25)),
                         );
                 }
                 card
             }
             Item::Info(t) => div()
-                .border_l_2()
-                .border_color(rgb(YELLOW))
                 .pl_3()
-                .text_color(rgb(MUTED))
-                .child(t.clone()),
+                .child(
+                    div()
+                        .border_l_2()
+                        .border_color(rgb(YELLOW))
+                        .pl_3()
+                        .text_color(rgb(MUTED))
+                        .child(t.clone()),
+                ),
         }
     }
 
     fn render_overlays(&mut self, cx: &mut Context<Self>) -> Vec<Div> {
         let mut out = Vec::new();
+        let tag = |text: &'static str, color: u32| {
+            div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(color)).child(text)
+        };
         if let Some(p) = self.pending_permissions.front() {
-            let title = format!("Permission: {}  {}", p.tool, truncate(&p.args.to_string(), 220));
+            let title = format!("{}  {}", p.tool, truncate(&p.args.to_string(), 220));
             out.push(
-                div().flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(0x2a2418))
-                    .border_1().border_color(rgb(YELLOW))
-                    .child(label("PERMISSION REQUIRED", YELLOW))
+                div().flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(PANEL))
+                    .border_1().border_color(rgb(BORDER)).border_l_2().border_color(rgb(YELLOW))
+                    .child(tag("Permission required", YELLOW))
                     .child(title)
                     .child(
                         div().flex().flex_row().gap_2()
@@ -161,10 +175,12 @@ impl RamboApp {
                 .gap_2()
                 .p_3()
                 .rounded_md()
-                .bg(rgb(0x16202a))
+                .bg(rgb(PANEL))
                 .border_1()
+                .border_color(rgb(BORDER))
+                .border_l_2()
                 .border_color(rgb(ACCENT))
-                .child(label("QUESTION", ACCENT))
+                .child(tag("Question", ACCENT))
                 .child(question);
             if !options.is_empty() {
                 let mut opts = div().flex().flex_row().flex_wrap().gap_2();
@@ -216,11 +232,12 @@ impl RamboApp {
             let tool = p.request.tool.clone();
             let cmd = p.request.command.clone();
             out.push(
-                div().flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(0x16242a))
-                    .border_1().border_color(rgb(ACCENT))
-                    .child(label("TOOL INSTALL NEEDED", ACCENT))
+                div().flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(PANEL))
+                    .border_1().border_color(rgb(BORDER)).border_l_2().border_color(rgb(ACCENT))
+                    .child(tag("Tool install needed", ACCENT))
                     .child(format!("Rambo paused: run this one-liner for {tool}, then click Done, rescan:"))
-                    .child(div().p_1().rounded_md().bg(rgb(DARK)).text_color(rgb(GREEN)).child(cmd))
+                    .child(div().p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                        .font_family("monospace").text_xs().text_color(rgb(GREEN)).child(cmd))
                     .child(
                         div().flex().flex_row().gap_2()
                             .child(btn("inst-copy", "Copy", ACCENT).on_click(cx.listener(|this, _, _, cx| this.copy_install(cx))))
@@ -233,16 +250,28 @@ impl RamboApp {
     }
 
     fn render_chat(&mut self, cx: &mut Context<Self>) -> Div {
+        // Keep the transcript pinned to the newest item when already at the
+        // bottom (layout grows after markdown renders / streaming deltas).
+        if self.chat_at_bottom() {
+            self.chat_scroll.scroll_to_bottom();
+        }
         let items: Vec<Item> = self.transcript.clone();
-        let mut tlist = div().flex().flex_col().gap_3().p_3().w(px(780.));
+        let mut tlist = div().flex().flex_col().gap_3().px_4().py_6().w(px(780.));
         if items.is_empty() {
             let model = self.host.settings.model.clone();
             tlist = tlist.child(
-                div().flex().flex_col().items_center().gap_2().mt_10().w_full()
-                    .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child("Rambo"))
+                div().flex().flex_col().items_center().gap_2().mt_12().w_full()
+                    .child(
+                        div().w(px(42.)).h(px(42.)).rounded_lg().bg(rgb(PANEL)).border_1().border_color(rgb(BORDER))
+                            .flex().items_center().justify_center()
+                            .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(ACCENT)).child("R")),
+                    )
+                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("What should we work on?"))
                     .child(div().text_color(rgb(MUTED)).child(format!("{} · {}", self.project.display(), model)))
-                    .child(div().text_color(rgb(MUTED)).text_xs().child("code + system agent — sessions live under this project"))
-                    .child(div().text_color(rgb(MUTED)).text_xs().child("Bundled: rg fd jq yq curl aria2c ffmpeg sqlite3 zstd bat pandoc python3")),
+                    .child(
+                        div().text_color(rgb(MUTED)).text_xs().text_center()
+                            .child("Ask for a code change, a system check, or a script. Everything stays under this project, with snapshots and undo."),
+                    ),
             );
         }
         let visible_from = items.len().saturating_sub(150);
@@ -265,12 +294,32 @@ impl RamboApp {
             .flex_row()
             .gap_2()
             .items_center()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(BORDER))
             .child(
-                pill("project-chip", format!("{} ▾", truncate(&self.project.display().to_string(), 38)))
+                div()
+                    .id("project-chip")
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(PANEL2))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .hover(|s| s.bg(rgb(HOVER)).border_color(rgb(BORDER_HI)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_sessions = !this.show_sessions;
                         cx.notify();
-                    })),
+                    }))
+                    .child(icon(ICON_FOLDER, MUTED, 14.))
+                    .child(truncate(&self.project.display().to_string(), 38))
+                    .child(icon(ICON_CHEVRON_DOWN, MUTED, 12.)),
             )
             .child(div().text_color(rgb(MUTED)).text_xs().child(session_name))
             .child(
@@ -278,7 +327,7 @@ impl RamboApp {
                     .on_click(cx.listener(|this, _, _, cx| this.new_session(cx))),
             )
             .child(
-                btn("delete-session-top", "Delete", PANEL2)
+                btn("delete-session-top", "Delete", RED)
                     .on_click(cx.listener(|this, _, _, cx| this.delete_current_session(cx))),
             )
             .child(div().flex_1())
@@ -289,36 +338,37 @@ impl RamboApp {
                         cx.notify();
                     })),
             );
-        let mut col = div().flex().flex_col().flex_1().h_full().gap_2().p_3();
+        let mut col = div().flex().flex_col().flex_1().h_full();
         col = col.child(header);
         if !self.trust_banner_dismissed && !self.host.trust.is_trusted(&self.project) {
             col = col.child(
-                div().flex().flex_row().gap_2().items_center().p_2().rounded_md()
-                    .bg(rgb(0x1a2230)).border_1().border_color(rgb(ACCENT))
-                    .child(div().flex_1().text_xs().child(
-                        "Project not trusted yet — trust it to load .rambo/plugins, .rambo/mcp.json and project skills (.agents/skills).",
-                    ))
-                    .child(btn("trust-project", "Trust project", ACCENT).on_click(cx.listener(|this, _, _, cx| {
-                        this.trust_project(cx);
-                    })))
-                    .child(btn("trust-dismiss", "Later", PANEL2).on_click(cx.listener(|this, _, _, cx| {
-                        this.trust_banner_dismissed = true;
-                        cx.notify();
-                    }))),
+                div().px_4().pt_3().child(
+                    div().flex().flex_row().gap_2().items_center().px_3().py_2().rounded_md()
+                        .bg(rgb(PANEL)).border_1().border_color(rgb(BORDER))
+                        .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(
+                            "Project not trusted yet — trust it to load .rambo/plugins, .rambo/mcp.json and project skills (.agents/skills).",
+                        ))
+                        .child(btn("trust-project", "Trust project", ACCENT).on_click(cx.listener(|this, _, _, cx| {
+                            this.trust_project(cx);
+                        })))
+                        .child(btn("trust-dismiss", "Later", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                            this.trust_banner_dismissed = true;
+                            cx.notify();
+                        }))),
+                ),
             );
         }
         if self.show_sessions {
-            col = col.child(self.render_session_picker(cx));
+            col = col.child(div().px_4().pt_3().child(self.render_session_picker(cx)));
         }
         for o in self.render_overlays(cx) {
-            col = col.child(o);
+            col = col.child(div().px_4().pt_3().child(o));
         }
         let mut pills = div()
             .flex()
             .flex_row()
             .gap_1()
             .items_center()
-            .mt_1()
             .child(
                 pill("pill-model", format!("{} ▾", self.host.settings.model))
                     .on_click(cx.listener(|this, _, window, cx| this.open_model_picker(window, cx))),
@@ -354,9 +404,10 @@ impl RamboApp {
                 btn("stop-run", "Stop", PANEL2).on_click(cx.listener(|this, _, _, cx| this.stop_run(cx))),
             );
         }
+        let status = truncate(&self.status, 48);
         let pills = pills
             .child(div().flex_1())
-            .child(div().text_color(rgb(MUTED)).text_xs().child(self.status.clone()));
+            .child(div().text_color(rgb(MUTED)).text_xs().child(status));
         col.child(
             // flex_col (not row): the list must size to its content height
             // so overflow_y_scroll has something to scroll. A row wrapper
@@ -372,18 +423,16 @@ impl RamboApp {
                 .child(tlist),
         )
         .child(
-            div().flex().flex_col().items_center().gap_1()
+            div().flex().flex_col().items_center().px_4().pt_2().pb_4()
                 .child(
-                    div().w(px(780.)).flex().flex_col().gap_1()
-                        .child(div().text_color(rgb(MUTED)).text_xs().child(if self.running {
-                            match self.send_mode {
-                                SendMode::Steer => "Working… (Enter to steer · Shift+Enter newline)",
-                                SendMode::Queue => "Working… (Enter to queue follow-up · Shift+Enter newline)",
-                            }
-                        } else {
-                            "Enter to send · Shift+Enter newline"
-                        }))
-                        .child(gpui_component::input::Textarea::new(&self.chat_state))
+                    div().w(px(780.)).flex().flex_col().gap_2()
+                        .child(
+                            gpui_component::input::Textarea::new(&self.chat_state)
+                                .bg(rgb(PANEL))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .rounded_md(),
+                        )
                         .child(pills),
                 ),
         )
@@ -396,30 +445,42 @@ impl RamboApp {
         let items: [(Page, &'static str, &'static [u8], &'static str); 7] = [
             (Page::Chat, "nav-chat", ICON_CHAT, "Chat"),
             (Page::Files, "nav-files", ICON_FOLDER, "Files"),
-            (Page::Terminal, "nav-terminal", ICON_TERMINAL, "Term"),
-            (Page::Changes, "nav-changes", ICON_DIFF, "Diff"),
+            (Page::Terminal, "nav-terminal", ICON_TERMINAL, "Terminal"),
+            (Page::Changes, "nav-changes", ICON_DIFF, "Changes"),
             (Page::System, "nav-system", ICON_ACTIVITY, "System"),
             (Page::Tools, "nav-tools", ICON_WRENCH, "Tools"),
-            (Page::Settings, "nav-settings", ICON_SETTINGS, "Gear"),
+            (Page::Settings, "nav-settings", ICON_SETTINGS, "Settings"),
         ];
         let mut rail = div()
             .flex()
             .flex_col()
             .items_center()
             .gap_1()
-            .w(px(56.))
+            .w(px(64.))
             .h_full()
-            .py_2()
+            .py_3()
             .bg(rgb(PANEL))
             .border_r_1()
             .border_color(rgb(BORDER))
             .child(
                 div()
-                    .text_color(rgb(ACCENT))
-                    .font_weight(FontWeight::BOLD)
-                    .text_xs()
+                    .w(px(30.))
+                    .h(px(30.))
                     .mb_2()
-                    .child("RM"),
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .bg(rgb(PANEL2))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(ACCENT))
+                            .child("R"),
+                    ),
             );
         for (page, id, data, label) in items {
             if page == Page::Settings {
