@@ -89,8 +89,8 @@ impl RamboApp {
         let mut col = div().flex().flex_col().gap_2().p_2().flex_1().h_full();
         col = col.child(
             div().flex().flex_row().gap_2().items_center()
-                .child(label("CHANGES", ACCENT))
-                .child(div().text_color(rgb(MUTED)).child(format!("{} files · {} snapshots", files.len(), self.snapshot_count)))
+                .child(page_title("Changes"))
+                .child(div().text_xs().text_color(rgb(MUTED)).child(format!("{} files · {} snapshots", files.len(), self.snapshot_count)))
                 .child(div().flex_1())
                 .child(btn("rev-accept-all", "Accept all", GREEN).on_click(cx.listener(|this, _, _, cx| {
                     let _ = this.snapshots.snapshot("accepted");
@@ -291,6 +291,7 @@ impl RamboApp {
                         .py_1()
                         .rounded_md()
                         .bg(rgb(if is_active { PANEL } else { PANEL2 }))
+                        .hover(|s| s.bg(rgb(HOVER)))
                         .text_color(rgb(if is_active { ACCENT } else { TEXT }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.show_sessions = false;
@@ -329,7 +330,7 @@ impl RamboApp {
             self.status
         );
         div().flex().flex_col().flex_1().h_full().child(
-            div().id("settings-page-scroll").flex().flex_col().gap_2().p_4().flex_1().overflow_y_scroll()
+            div().id("settings-page-scroll").flex().flex_col().gap_2().p_3().flex_1().overflow_y_scroll()
             .child(page_title("Settings"))
             .child(div().text_color(rgb(MUTED)).child(format!(
                 "Sessions live under their project ({}/sessions). Default project: {} — a session is never created without one.",

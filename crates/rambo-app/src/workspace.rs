@@ -16,14 +16,27 @@ impl RamboApp {
         for f in files.into_iter().take(400) {
             let name = f.clone();
             let is_selected = selected_rel.as_deref() == Some(f.as_str());
+            let (dir_part, file_part) = match f.rsplit_once('/') {
+                Some((d, n)) => (format!("{d}/"), n.to_string()),
+                None => (String::new(), f.clone()),
+            };
             list = list.child(
                 div()
                     .id(ElementId::from(SharedString::from(format!("file-{f}"))))
                     .cursor_pointer().px_1().py_1().rounded_md()
                     .border_l_2().border_color(rgb(if is_selected { ACCENT } else { PANEL2 }))
                     .bg(rgb(if is_selected { HOVER } else { PANEL2 })).text_color(rgb(TEXT))
+                    .hover(|s| s.bg(rgb(HOVER)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_file(&name, cx)))
-                    .child(f),
+                    .child(
+                        div().flex().flex_row().flex_wrap().gap_0()
+                            .child(if dir_part.is_empty() {
+                                div()
+                            } else {
+                                div().text_xs().text_color(rgb(MUTED)).child(dir_part)
+                            })
+                            .child(div().child(file_part)),
+                    ),
             );
         }
         let mut root = div().flex().flex_col().gap_2().p_2().w(px(280.)).h_full().border_r_1().border_color(rgb(BORDER))
@@ -67,14 +80,32 @@ impl RamboApp {
     }
 
     pub(crate) fn render_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let title = self.editor_path.as_ref()
-            .map(|p| p.to_string_lossy().to_string())
+        let rel_path = self
+            .editor_path
+            .as_ref()
+            .map(|p| {
+                p.strip_prefix(&self.project)
+                    .map(|r| r.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| p.to_string_lossy().into_owned())
+            })
             .unwrap_or_else(|| "No file open".into());
-        let dirty = if self.editor_dirty { " *modified" } else { "" };
+        let (title_dir, title_file) = match rel_path.rsplit_once('/') {
+            Some((d, n)) => (format!("{d}/"), n.to_string()),
+            None => (String::new(), rel_path.clone()),
+        };
         div().flex().flex_col().gap_2().p_2().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
                 .child(page_title("Editor"))
-                .child(div().text_color(rgb(MUTED)).child(format!("{title}{dirty}")))
+                .child(
+                    div().flex().flex_row().gap_0().items_center()
+                        .child(if title_dir.is_empty() { div() } else { div().text_xs().text_color(rgb(MUTED)).child(title_dir) })
+                        .child(div().child(title_file))
+                        .child(if self.editor_dirty {
+                            div().ml_2().text_xs().text_color(rgb(ACCENT)).child("● modified")
+                        } else {
+                            div()
+                        }),
+                )
                 .child(btn("save-editor", "Save (Ctrl+S)", GREEN)
                     .on_click(cx.listener(|this, _, _, cx| this.save_editor(cx)))))
             .child(

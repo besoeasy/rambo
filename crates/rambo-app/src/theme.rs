@@ -26,6 +26,7 @@ pub(crate) fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, bg: 
         .rounded_md()
         .cursor_pointer()
         .bg(rgb(if primary { ACCENT } else { PANEL2 }))
+        .hover(|s| s.bg(rgb(if primary { 0x94b4f9 } else { HOVER })))
         .text_color(rgb(if primary { DARK } else { TEXT }))
         .border_1()
         .border_color(rgb(if primary { ACCENT } else { BORDER }))
@@ -39,6 +40,7 @@ pub(crate) fn tab_btn(id: &'static str, label: &'static str, active: bool) -> St
         .px_2()
         .py_1()
         .cursor_pointer()
+        .hover(|s| s.text_color(rgb(TEXT)))
         .text_color(rgb(if active { TEXT } else { MUTED }))
         .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
         .border_b_2()
@@ -78,6 +80,7 @@ pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], label: &str, activ
         .border_l_2()
         .border_color(rgb(if active { ACCENT } else { PANEL }))
         .bg(rgb(if active { HOVER } else { PANEL }))
+        .hover(|s| s.bg(rgb(HOVER)))
         .child(inner)
 }
 
@@ -94,6 +97,7 @@ pub(crate) fn pill(id: &'static str, text: String) -> Stateful<Div> {
         .bg(rgb(DARK))
         .border_1()
         .border_color(rgb(BORDER))
+        .hover(|s| s.bg(rgb(PANEL2)).border_color(rgb(0x3a4356)))
         .child(text)
 }
 
