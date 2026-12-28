@@ -100,7 +100,14 @@ impl Tool for WriteTool {
             return ToolResult::err(format!("write {}: {e}", full.display()));
         }
         let lines = line_count(&content);
-        ToolResult::ok(format!("Wrote {} ({lines} lines){}", full.display(), module_hint(lines)))
+        let mut msg = format!("Wrote {} ({lines} lines){}", full.display(), module_hint(lines));
+        if let Some(diag) = &ctx.diagnostics {
+            if let Some(d) = diag.diagnostics_for(&full).await {
+                msg.push_str("\n\n");
+                msg.push_str(&d);
+            }
+        }
+        ToolResult::ok(msg)
     }
 }
 
@@ -158,7 +165,14 @@ impl Tool for EditTool {
             return ToolResult::err(format!("write {}: {e}", full.display()));
         }
         let lines = line_count(&updated);
-        ToolResult::ok(format!("Edited {} ({count} match(es)){}", full.display(), module_hint(lines)))
+        let mut msg = format!("Edited {} ({count} match(es)){}", full.display(), module_hint(lines));
+        if let Some(diag) = &ctx.diagnostics {
+            if let Some(d) = diag.diagnostics_for(&full).await {
+                msg.push_str("\n\n");
+                msg.push_str(&d);
+            }
+        }
+        ToolResult::ok(msg)
     }
 }
 

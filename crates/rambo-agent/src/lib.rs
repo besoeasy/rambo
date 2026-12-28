@@ -5,9 +5,20 @@
 use rambo_ai::{AiError, AiEvent, CompletionRequest, Message, Provider, ToolCall, ToolDef, Usage};
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
+
+#[async_trait::async_trait]
+pub trait DiagnosticsProvider: Send + Sync {
+    async fn diagnostics_for(&self, path: &Path) -> Option<String>;
+}
+
+#[async_trait::async_trait]
+pub trait VerifyProvider: Send + Sync {
+    /// Returns None when verification passes / not configured, Some(report) on failure.
+    async fn verify(&self, cwd: &Path) -> Option<String>;
+}
 
 #[derive(Clone)]
 pub struct ToolContext {
@@ -17,6 +28,8 @@ pub struct ToolContext {
     pub extra_bin: Vec<PathBuf>,
     /// Optional install-request hook: called with a missing tool name.
     pub request_install: Option<Arc<dyn Fn(String) + Send + Sync>>,
+    /// Optional LSP diagnostics provider (auto-run after edits).
+    pub diagnostics: Option<Arc<dyn DiagnosticsProvider>>,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -33,6 +46,7 @@ impl ToolContext {
             cwd,
             extra_bin: Vec::new(),
             request_install: None,
+            diagnostics: None,
         }
     }
 }
@@ -100,6 +114,8 @@ pub enum AgentEvent {
     Message(Message),
     /// Context was compacted/elided; UI may show status.
     Compacted { before_tokens: usize, after_tokens: usize },
+    /// Verification (tests/lint) failed before completion; agent will continue.
+    VerifyFailed(String),
     Done { final_text: String },
     Error(String),
 }
@@ -115,6 +131,9 @@ pub struct Agent {
     pub compact_after_tokens: usize,
     /// Keep this many most-recent tool results intact; older ones are elided.
     pub keep_recent_tool_results: usize,
+    /// Optional verify-on-stop hook (run tests/lint before finishing).
+    pub verify: Option<Arc<dyn VerifyProvider>>,
+    pub max_verify_rounds: usize,
     steering: VecDeque<String>,
 }
 
@@ -129,6 +148,8 @@ impl Agent {
             max_turns: 50,
             compact_after_tokens: 48_000,
             keep_recent_tool_results: 8,
+            verify: None,
+            max_verify_rounds: 2,
             steering: VecDeque::new(),
         }
     }
@@ -170,6 +191,7 @@ impl Agent {
         self.messages.push(user.clone());
         Self::emit(tx, AgentEvent::Message(user));
         let mut final_text = String::new();
+        let mut verify_rounds: usize = 0;
         for _round in 0..self.max_turns {
             self.drain_steering(&mut steer_rx);
             self.maybe_compact(tx);
@@ -215,9 +237,29 @@ impl Agent {
             Self::emit(tx, AgentEvent::Message(assistant));
             final_text = text;
             if calls.is_empty() {
+                self.drain_steering(&mut steer_rx);
                 if let Some(next) = self.steering.pop_front() {
-                    self.messages.push(Message::User { content: next });
+                    let m = Message::User { content: next };
+                    self.messages.push(m.clone());
+                    Self::emit(tx, AgentEvent::Message(m));
                     continue;
+                }
+                if verify_rounds < self.max_verify_rounds {
+                    if let Some(verifier) = &self.verify {
+                        if let Some(report) = verifier.verify(&ctx.cwd).await {
+                            verify_rounds += 1;
+                            Self::emit(tx, AgentEvent::VerifyFailed(report.clone()));
+                            let m = Message::User { content: format!(
+                                "Verification failed before completion (attempt {verify_rounds}/{}). Fix the issues, then finish.
+
+{}",
+                                self.max_verify_rounds, report
+                            ) };
+                            self.messages.push(m.clone());
+                            Self::emit(tx, AgentEvent::Message(m));
+                            continue;
+                        }
+                    }
                 }
                 break;
             }
@@ -513,5 +555,53 @@ mod tests {
         }
         assert!(saw_tool_end);
         assert_eq!(agent.messages.len(), 4);
+    }
+
+    #[test]
+    fn elides_old_tool_results() {
+        let mut msgs = vec![
+            Message::User { content: "u".into() },
+            Message::Tool { tool_call_id: "1".into(), name: "bash".into(), content: "x".repeat(500), is_error: false },
+            Message::Tool { tool_call_id: "2".into(), name: "bash".into(), content: "y".repeat(500), is_error: false },
+            Message::Tool { tool_call_id: "3".into(), name: "bash".into(), content: "z".repeat(10), is_error: false },
+        ];
+        let n = elide_tool_results(&mut msgs, 1);
+        assert_eq!(n, 2);
+        match &msgs[1] { Message::Tool { content, .. } => assert!(content.starts_with("[elided:")), _ => panic!() }
+        match &msgs[3] { Message::Tool { content, .. } => assert_eq!(content, "zzzzzzzzzz"), _ => panic!() }
+    }
+
+    struct VerifyFailOnce(std::sync::atomic::AtomicBool);
+    #[async_trait::async_trait]
+    impl VerifyProvider for VerifyFailOnce {
+        async fn verify(&self, _cwd: &std::path::Path) -> Option<String> {
+            if !self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                Some("tests failed".into())
+            } else { None }
+        }
+    }
+
+    #[tokio::test]
+    async fn verify_on_stop_loops_back() {
+        let provider = Arc::new(FakeProvider {
+            script: std::sync::Mutex::new(VecDeque::from(vec![
+                vec![
+                    AiEvent::TextDelta("first".into()),
+                    AiEvent::Done { usage: Usage::default(), stop_reason: "stop".into() },
+                ],
+                vec![
+                    AiEvent::TextDelta("fixed".into()),
+                    AiEvent::Done { usage: Usage::default(), stop_reason: "stop".into() },
+                ],
+            ])),
+        });
+        let mut agent = Agent::new(provider, "mock", "sys");
+        agent.verify = Some(Arc::new(VerifyFailOnce(std::sync::atomic::AtomicBool::new(false))));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let out = agent.run("go", &ToolContext::new("/tmp"), Some(&tx)).await.unwrap();
+        assert_eq!(out, "fixed");
+        let mut saw_verify = false;
+        while let Ok(ev) = rx.try_recv() { if matches!(ev, AgentEvent::VerifyFailed(_)) { saw_verify = true; } }
+        assert!(saw_verify);
     }
 }

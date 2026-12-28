@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub mod bash;
 pub mod fs_tools;
 pub mod git;
+pub mod lsp_tool;
 pub mod system;
 pub mod todo;
 pub mod util;
@@ -42,6 +43,7 @@ pub fn system_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(system::InstallTool),
         Arc::new(todo::TodoWriteTool),
         Arc::new(todo::TodoReadTool),
+        Arc::new(lsp_tool::LspDiagnosticsTool),
     ]
 }
 

@@ -386,9 +386,11 @@ impl RamboApp {
         let (steer_tx, steer_rx) = mpsc::unbounded_channel::<String>();
         self.steer_tx = Some(steer_tx);
 
+        let verify_project = self.project.clone();
         rt().spawn(async move {
             let mut agent = Agent::new(provider, model, prompt).with_tools(tools);
             agent.messages = seed;
+            agent.verify = Some(Arc::new(rambo_host::verify::ProjectVerify::new(verify_project)));
             let _ = agent.run_with_steering(&text, &ctx, Some(&tx), Some(steer_rx)).await;
         });
 
@@ -471,6 +473,14 @@ impl RamboApp {
                 self.transcript.push(Item::Info(format!(
                     "Context compacted: ~{before_tokens} → ~{after_tokens} tokens (old tool output elided)."
                 )));
+            }
+            AgentEvent::VerifyFailed(report) => {
+                self.transcript.push(Item::Info(format!(
+                    "Verify failed — asking agent to fix:
+{}",
+                    report.chars().take(1200).collect::<String>()
+                )));
+                self.status = "Verification failed; agent fixing…".into();
             }
             AgentEvent::Done { final_text: _ } => {
                 if let Some(Item::Assistant { streaming, .. }) = self.transcript.last_mut() {

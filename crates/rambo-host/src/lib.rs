@@ -1,12 +1,14 @@
 //! Rambo host: paths, settings, permissions, trust, skills, prompt, plugins, MCP.
 
 pub mod config;
+pub mod lsp;
 pub mod mcp;
 pub mod permissions;
 pub mod plugins;
 pub mod prompt;
 pub mod skills;
 pub mod snapshots;
+pub mod verify;
 
 pub use config::{Paths, Settings, TrustStore};
 use rambo_agent::{Agent, Tool, ToolContext};
@@ -24,6 +26,7 @@ pub struct Host {
     pub inventory: Vec<HostTool>,
     pub skills: Vec<skills::Skill>,
     pub diagnostics: Vec<String>,
+    pub lsp: Arc<lsp::LspManager>,
 }
 
 pub fn bundled_bin_dirs() -> Vec<PathBuf> {
@@ -77,8 +80,10 @@ impl Host {
         if tools_bin.is_dir() {
             extra_bin.push(tools_bin);
         }
+        let lsp_manager = Arc::new(lsp::LspManager::new());
         let mut ctx = ToolContext::new(project);
         ctx.extra_bin = extra_bin;
+        ctx.diagnostics = Some(lsp_manager.clone());
         let mut tools = rambo_tools::default_tools();
         let mut diagnostics = Vec::new();
 
@@ -111,6 +116,7 @@ impl Host {
             inventory,
             skills,
             diagnostics,
+            lsp: lsp_manager,
         }
     }
 
@@ -120,7 +126,9 @@ impl Host {
 
     pub fn agent(&self, provider: Arc<dyn Provider>, model: impl Into<String>) -> Agent {
         let prompt = self.system_prompt();
-        Agent::new(provider, model, prompt).with_tools(self.tools.clone())
+        let mut agent = Agent::new(provider, model, prompt).with_tools(self.tools.clone());
+        agent.verify = Some(Arc::new(verify::ProjectVerify::new(self.ctx.cwd.clone())));
+        agent
     }
 
     pub fn rescan_inventory(&mut self) {
