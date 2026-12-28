@@ -42,6 +42,7 @@ impl RamboApp {
                 self.refresh_files();
                 self.refresh_changes();
                 self.editor_content.clear();
+                self.editor_cursor = 0;
                 self.editor_path = None;
                 self.editor_dirty = false;
                 self.status = format!("Undone snapshot {id}");
@@ -62,33 +63,33 @@ impl RamboApp {
     pub fn on_model_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if is_paste(&ev.keystroke) {
             if let Some(text) = paste_from_clipboard(cx) {
-                let text = text.replace("\r\n", "\n").replace('\r', "\n");
-                self.model_input.push_str(text.trim_end_matches('\n'));
+                let text = text.replace("\r\n", "\n").replace('\r', "\n").trim_end_matches('\n').to_string();
+                insert_at(&mut self.model_input, &mut self.model_cursor, &text);
             }
         } else {
-            key_edit(&mut self.model_input, ev);
+            key_edit(&mut self.model_input, &mut self.model_cursor, ev, false);
         }
         cx.notify();
     }
     pub fn on_base_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if is_paste(&ev.keystroke) {
             if let Some(text) = paste_from_clipboard(cx) {
-                let text = text.replace("\r\n", "\n").replace('\r', "\n");
-                self.base_input.push_str(text.trim_end_matches('\n'));
+                let text = text.replace("\r\n", "\n").replace('\r', "\n").trim_end_matches('\n').to_string();
+                insert_at(&mut self.base_input, &mut self.base_cursor, &text);
             }
         } else {
-            key_edit(&mut self.base_input, ev);
+            key_edit(&mut self.base_input, &mut self.base_cursor, ev, false);
         }
         cx.notify();
     }
     pub fn on_key_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if is_paste(&ev.keystroke) {
             if let Some(text) = paste_from_clipboard(cx) {
-                let text = text.replace("\r\n", "\n").replace('\r', "\n");
-                self.key_input.push_str(text.trim_end_matches('\n'));
+                let text = text.replace("\r\n", "\n").replace('\r', "\n").trim_end_matches('\n').to_string();
+                insert_at(&mut self.key_input, &mut self.key_cursor, &text);
             }
         } else {
-            key_edit(&mut self.key_input, ev);
+            key_edit(&mut self.key_input, &mut self.key_cursor, ev, false);
         }
         cx.notify();
     }
@@ -108,7 +109,8 @@ impl RamboApp {
         let ks = &ev.keystroke;
         if is_paste(ks) {
             if let Some(text) = paste_from_clipboard(cx) {
-                self.project_input.push_str(&text.trim().replace('\n', ""));
+                let text = text.trim().replace('\n', "");
+                insert_at(&mut self.project_input, &mut self.project_cursor, &text);
             }
             cx.notify();
             return;
@@ -116,11 +118,8 @@ impl RamboApp {
         if ks.key == "enter" {
             self.open_project(cx);
             return;
-        } else if ks.key == "backspace" {
-            self.project_input.pop();
-        } else if !ks.modifiers.control && !ks.modifiers.alt {
-            push_key_char(&mut self.project_input, ks);
         }
+        key_edit(&mut self.project_input, &mut self.project_cursor, ev, false);
         cx.notify();
     }
 
@@ -128,22 +127,21 @@ impl RamboApp {
         let ks = &ev.keystroke;
         if is_paste(ks) {
             if let Some(text) = paste_from_clipboard(cx) {
-                self.chat_input.push_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                insert_at(&mut self.chat_input, &mut self.chat_cursor, &text);
             }
             cx.notify();
             return;
         }
         if ks.key == "enter" {
             if ks.modifiers.shift {
-                self.chat_input.push('\n');
+                insert_at(&mut self.chat_input, &mut self.chat_cursor, "\n");
             } else {
                 self.send_prompt(cx);
                 return;
             }
-        } else if ks.key == "backspace" {
-            self.chat_input.pop();
-        } else if !ks.modifiers.control && !ks.modifiers.alt {
-            push_key_char(&mut self.chat_input, ks);
+        } else {
+            key_edit(&mut self.chat_input, &mut self.chat_cursor, ev, true);
         }
         cx.notify();
     }
@@ -152,7 +150,8 @@ impl RamboApp {
         let ks = &ev.keystroke;
         if is_paste(ks) {
             if let Some(text) = paste_from_clipboard(cx) {
-                self.editor_content.push_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                insert_at(&mut self.editor_content, &mut self.editor_cursor, &text);
                 self.editor_dirty = true;
             }
             cx.notify();
@@ -162,48 +161,314 @@ impl RamboApp {
             self.save_editor(cx);
             return;
         }
-        if ks.key == "enter" {
-            self.editor_content.push('\n');
-        } else if ks.key == "backspace" {
-            self.editor_content.pop();
-        } else if !ks.modifiers.control && !ks.modifiers.alt {
-            push_key_char(&mut self.editor_content, ks);
+        let changed = if ks.key == "enter" {
+            insert_at(&mut self.editor_content, &mut self.editor_cursor, "\n");
+            true
         } else {
-            return;
+            key_edit(&mut self.editor_content, &mut self.editor_cursor, ev, true)
+        };
+        if changed {
+            self.editor_dirty = true;
         }
-        self.editor_dirty = true;
         cx.notify();
     }
 
     pub fn on_terminal_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        // Editing keys are forwarded to the shell (readline owns the
+        // real cursor); the local string is only the "$ ..." preview.
         let ks = &ev.keystroke;
-        if ks.key == "enter" {
-            let mut line = std::mem::take(&mut self.terminal_input);
-            line.push('\n');
-            self.terminal_write(line.as_bytes());
-        } else if ks.key == "backspace" {
-            if self.terminal_input.pop().is_some() {
-                self.terminal_write(b"\x7f");
+        let key: &str = &ks.key;
+        let word = ks.modifiers.control || ks.modifiers.alt;
+        match key {
+            "enter" => {
+                let mut line = std::mem::take(&mut self.terminal_input);
+                line.push('\n');
+                self.terminal_write(line.as_bytes());
             }
-        } else if !ks.modifiers.control && !ks.modifiers.alt {
-            let mut s = String::new();
-            push_key_char(&mut s, ks);
-            if !s.is_empty() {
-                self.terminal_input.push_str(&s);
-                self.terminal_write(s.as_bytes());
+            "backspace" => {
+                if self.terminal_input.pop().is_some() {
+                    self.terminal_write(b"\x7f");
+                }
             }
+            "delete" => self.terminal_write(b"\x1b[3~"),
+            "left" => self.terminal_write(if word { b"\x1bb" } else { b"\x1b[D" }),
+            "right" => self.terminal_write(if word { b"\x1bf" } else { b"\x1b[C" }),
+            "home" => self.terminal_write(b"\x01"),
+            "end" => self.terminal_write(b"\x05"),
+            "up" => self.terminal_write(b"\x1b[A"),
+            "down" => self.terminal_write(b"\x1b[B"),
+            _ if ks.modifiers.control => match key.to_ascii_lowercase().as_str() {
+                "a" => self.terminal_write(b"\x01"),
+                "e" => self.terminal_write(b"\x05"),
+                "u" => {
+                    self.terminal_input.clear();
+                    self.terminal_write(b"\x15");
+                }
+                "k" => self.terminal_write(b"\x0b"),
+                "w" => {
+                    self.terminal_write(b"\x17");
+                    let trimmed_len = self.terminal_input.trim_end_matches(' ').len();
+                    let cut = self.terminal_input[..trimmed_len]
+                        .rfind(' ')
+                        .map(|i| i + 1)
+                        .unwrap_or(0);
+                    self.terminal_input.truncate(cut);
+                }
+                "c" => self.terminal_write(b"\x03"),
+                "d" => self.terminal_write(b"\x04"),
+                "l" => self.terminal_write(b"\x0c"),
+                "z" => self.terminal_write(b"\x1a"),
+                _ => {}
+            },
+            _ if !ks.modifiers.alt => {
+                let mut s = String::new();
+                push_key_char(&mut s, ks);
+                if !s.is_empty() {
+                    self.terminal_input.push_str(&s);
+                    self.terminal_write(s.as_bytes());
+                }
+            }
+            _ => {}
         }
         cx.notify();
     }
 }
 
-fn key_edit(input: &mut String, ev: &KeyDownEvent) {
-    let ks = &ev.keystroke;
-    if ks.key == "backspace" {
-        input.pop();
-    } else if !ks.modifiers.control && !ks.modifiers.alt {
-        push_key_char(input, ks);
+// ----- cursor-based text editing (shared by chat/settings/project/editor) -----
+
+fn clamp_cursor(text: &str, cursor: &mut usize) {
+    if *cursor > text.len() {
+        *cursor = text.len();
     }
+    while *cursor > 0 && !text.is_char_boundary(*cursor) {
+        *cursor -= 1;
+    }
+}
+
+fn prev_boundary(text: &str, cursor: usize) -> usize {
+    text[..cursor].char_indices().last().map(|(i, _)| i).unwrap_or(0)
+}
+
+fn next_boundary(text: &str, cursor: usize) -> usize {
+    if cursor >= text.len() {
+        return text.len();
+    }
+    text[cursor..]
+        .char_indices()
+        .nth(1)
+        .map(|(i, _)| cursor + i)
+        .unwrap_or(text.len())
+}
+
+fn line_start(text: &str, cursor: usize) -> usize {
+    text[..cursor].rfind('\n').map(|i| i + 1).unwrap_or(0)
+}
+
+fn line_end(text: &str, cursor: usize) -> usize {
+    text[cursor..].find('\n').map(|i| cursor + i).unwrap_or(text.len())
+}
+
+fn word_left_pos(text: &str, mut i: usize) -> usize {
+    let start = line_start(text, i);
+    while i > start && text[..i].ends_with(' ') {
+        i = prev_boundary(text, i);
+    }
+    while i > start && !text[..i].ends_with(' ') {
+        i = prev_boundary(text, i);
+    }
+    i
+}
+
+fn word_right_pos(text: &str, mut i: usize) -> usize {
+    let end = line_end(text, i);
+    while i < end && text[i..].starts_with(' ') {
+        i = next_boundary(text, i);
+    }
+    while i < end && !text[i..].starts_with(' ') {
+        i = next_boundary(text, i);
+    }
+    i
+}
+
+fn move_line(text: &str, cursor: usize, down: bool) -> usize {
+    let ls = line_start(text, cursor);
+    let col = text[ls..cursor].chars().count();
+    let (target_start, target_end) = if down {
+        let le = line_end(text, cursor);
+        if le >= text.len() {
+            return cursor;
+        }
+        let ns = le + 1;
+        (ns, line_end(text, ns))
+    } else {
+        if ls == 0 {
+            return cursor;
+        }
+        let pe = ls - 1;
+        let ps = text[..pe].rfind('\n').map(|p| p + 1).unwrap_or(0);
+        (ps, pe)
+    };
+    let mut idx = target_start;
+    for _ in 0..col {
+        if idx >= target_end {
+            break;
+        }
+        idx = next_boundary(text, idx);
+    }
+    idx
+}
+
+fn insert_at(text: &mut String, cursor: &mut usize, s: &str) {
+    clamp_cursor(text, cursor);
+    text.insert_str(*cursor, s);
+    *cursor += s.len();
+}
+
+/// Apply one editing key. Returns true when the text changed (vs pure
+/// cursor movement). `insert` is the printable text for regular keys.
+fn apply_edit(
+    text: &mut String,
+    cursor: &mut usize,
+    key: &str,
+    ctrl: bool,
+    alt: bool,
+    multiline: bool,
+    insert: Option<&str>,
+) -> bool {
+    clamp_cursor(text, cursor);
+    let lower = key.to_ascii_lowercase();
+    if alt && key == "backspace" {
+        let s = word_left_pos(text, *cursor);
+        if s == *cursor {
+            return false;
+        }
+        text.drain(s..*cursor);
+        *cursor = s;
+        return true;
+    }
+    if ctrl || alt {
+        return match lower.as_str() {
+            "a" if ctrl => {
+                *cursor = line_start(text, *cursor);
+                false
+            }
+            "e" if ctrl => {
+                *cursor = line_end(text, *cursor);
+                false
+            }
+            "u" if ctrl => {
+                let s = line_start(text, *cursor);
+                if s == *cursor {
+                    return false;
+                }
+                text.drain(s..*cursor);
+                *cursor = s;
+                true
+            }
+            "k" if ctrl => {
+                let e = line_end(text, *cursor);
+                if e == *cursor {
+                    return false;
+                }
+                text.drain(*cursor..e);
+                true
+            }
+            "w" if ctrl => {
+                let s = word_left_pos(text, *cursor);
+                if s == *cursor {
+                    return false;
+                }
+                text.drain(s..*cursor);
+                *cursor = s;
+                true
+            }
+            "left" => {
+                *cursor = word_left_pos(text, *cursor);
+                false
+            }
+            "right" => {
+                *cursor = word_right_pos(text, *cursor);
+                false
+            }
+            _ => false,
+        };
+    }
+    match key {
+        "backspace" => {
+            if *cursor == 0 {
+                return false;
+            }
+            let p = prev_boundary(text, *cursor);
+            text.drain(p..*cursor);
+            *cursor = p;
+            true
+        }
+        "delete" => {
+            if *cursor >= text.len() {
+                return false;
+            }
+            let n = next_boundary(text, *cursor);
+            text.drain(*cursor..n);
+            true
+        }
+        "left" => {
+            *cursor = prev_boundary(text, *cursor);
+            false
+        }
+        "right" => {
+            *cursor = next_boundary(text, *cursor);
+            false
+        }
+        "home" => {
+            *cursor = line_start(text, *cursor);
+            false
+        }
+        "end" => {
+            *cursor = line_end(text, *cursor);
+            false
+        }
+        "up" if multiline => {
+            *cursor = move_line(text, *cursor, false);
+            false
+        }
+        "down" if multiline => {
+            *cursor = move_line(text, *cursor, true);
+            false
+        }
+        "enter" => false, // callers handle Enter (send / newline / save)
+        _ => match insert {
+            Some(s) => {
+                insert_at(text, cursor, s);
+                true
+            }
+            None => false,
+        },
+    }
+}
+
+fn key_edit(text: &mut String, cursor: &mut usize, ev: &KeyDownEvent, multiline: bool) -> bool {
+    let ks = &ev.keystroke;
+    let insert_owned: Option<String> = if ks.modifiers.control || ks.modifiers.alt {
+        None
+    } else if ks.key == "space" {
+        Some(" ".into())
+    } else if ks.key.chars().count() == 1 {
+        match ks.key_char.as_deref().filter(|c| !c.chars().any(|ch| ch.is_control())) {
+            Some(c) => Some(c.to_string()),
+            None => Some(ks.key.to_string()),
+        }
+    } else {
+        None
+    };
+    apply_edit(
+        text,
+        cursor,
+        &ks.key,
+        ks.modifiers.control,
+        ks.modifiers.alt,
+        multiline,
+        insert_owned.as_deref(),
+    )
 }
 
 fn paste_from_clipboard(cx: &mut Context<RamboApp>) -> Option<String> {
@@ -274,6 +539,55 @@ pub fn usage_totals(session: &Session) -> (Usage, u64) {
         }
     }
     (total, last_input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_edit;
+
+    #[test]
+    fn insert_mid_string_after_left() {
+        let mut t = "abcd".to_string();
+        let mut c = 4usize;
+        assert!(!apply_edit(&mut t, &mut c, "left", false, false, true, None));
+        assert!(apply_edit(&mut t, &mut c, "x", false, false, true, Some("X")));
+        assert_eq!(t, "abcXd");
+        assert_eq!(c, 4);
+    }
+
+    #[test]
+    fn backspace_delete_home_end() {
+        let mut t = "abcd".to_string();
+        let mut c = 2usize;
+        assert!(apply_edit(&mut t, &mut c, "backspace", false, false, true, None));
+        assert_eq!((t.as_str(), c), ("acd", 1));
+        assert!(apply_edit(&mut t, &mut c, "delete", false, false, true, None));
+        assert_eq!((t.as_str(), c), ("ad", 1));
+        assert!(!apply_edit(&mut t, &mut c, "home", false, false, true, None));
+        assert_eq!(c, 0);
+        assert!(!apply_edit(&mut t, &mut c, "end", false, false, true, None));
+        assert_eq!(c, 2);
+    }
+
+    #[test]
+    fn ctrl_w_deletes_word_and_ctrl_u_line_start() {
+        let mut t = "hello world".to_string();
+        let mut c = t.len();
+        assert!(apply_edit(&mut t, &mut c, "w", true, false, true, None));
+        assert_eq!((t.as_str(), c), ("hello ", 6));
+        assert!(apply_edit(&mut t, &mut c, "u", true, false, true, None));
+        assert_eq!((t.as_str(), c), ("", 0));
+    }
+
+    #[test]
+    fn up_down_moves_by_line_column() {
+        let mut t = "ab\ncdef\ngh".to_string();
+        let mut c = 6usize; // after "cde" on line 2 (column 3)
+        assert!(!apply_edit(&mut t, &mut c, "up", false, false, true, None));
+        assert_eq!(c, 2); // clamped to end of "ab"
+        assert!(!apply_edit(&mut t, &mut c, "down", false, false, true, None));
+        assert_eq!(c, 5); // line 2, column 2
+    }
 }
 
 pub fn transcript_from_session(session: &Session) -> Vec<Item> {

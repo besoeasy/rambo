@@ -139,6 +139,7 @@ pub struct Agent {
     pub verify: Option<Arc<dyn VerifyProvider>>,
     pub max_verify_rounds: usize,
     steering: VecDeque<String>,
+    follow_up: VecDeque<String>,
 }
 
 impl Agent {
@@ -155,6 +156,7 @@ impl Agent {
             verify: None,
             max_verify_rounds: 2,
             steering: VecDeque::new(),
+            follow_up: VecDeque::new(),
         }
     }
 
@@ -165,6 +167,12 @@ impl Agent {
 
     pub fn steer(&mut self, text: impl Into<String>) {
         self.steering.push_back(text.into());
+    }
+
+    /// Queue a follow-up: delivered as the next user turn only after the
+    /// current run finishes (no steered mid-run injection).
+    pub fn follow_up(&mut self, text: impl Into<String>) {
+        self.follow_up.push_back(text.into());
     }
 
     fn emit(tx: Option<&UnboundedSender<AgentEvent>>, ev: AgentEvent) {
@@ -189,7 +197,20 @@ impl Agent {
         user_input: &str,
         ctx: &ToolContext,
         tx: Option<&UnboundedSender<AgentEvent>>,
+        steer_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+    ) -> Result<String, AiError> {
+        self.run_with_steering_and_followup(user_input, ctx, tx, steer_rx, None).await
+    }
+
+    /// Steering messages inject between turns; follow-up messages are
+    /// held until the run would finish, then start the next turn.
+    pub async fn run_with_steering_and_followup(
+        &mut self,
+        user_input: &str,
+        ctx: &ToolContext,
+        tx: Option<&UnboundedSender<AgentEvent>>,
         mut steer_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+        mut follow_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
     ) -> Result<String, AiError> {
         let user = Message::User { content: user_input.to_string() };
         self.messages.push(user.clone());
@@ -264,6 +285,17 @@ impl Agent {
                             continue;
                         }
                     }
+                }
+                if let Some(rx) = &mut follow_rx {
+                    while let Ok(msg) = rx.try_recv() {
+                        self.follow_up.push_back(msg);
+                    }
+                }
+                if let Some(next) = self.follow_up.pop_front() {
+                    let m = Message::User { content: next };
+                    self.messages.push(m.clone());
+                    Self::emit(tx, AgentEvent::Message(m));
+                    continue;
                 }
                 break;
             }
@@ -607,5 +639,34 @@ mod tests {
         let mut saw_verify = false;
         while let Ok(ev) = rx.try_recv() { if matches!(ev, AgentEvent::VerifyFailed(_)) { saw_verify = true; } }
         assert!(saw_verify);
+    }
+
+    #[tokio::test]
+    async fn followup_runs_after_current_run_finishes() {
+        let provider = Arc::new(FakeProvider {
+            script: std::sync::Mutex::new(VecDeque::from(vec![
+                vec![
+                    AiEvent::TextDelta("first".into()),
+                    AiEvent::Done { usage: Usage::default(), stop_reason: "stop".into() },
+                ],
+                vec![
+                    AiEvent::TextDelta("second".into()),
+                    AiEvent::Done { usage: Usage::default(), stop_reason: "stop".into() },
+                ],
+            ])),
+        });
+        let mut agent = Agent::new(provider, "mock", "sys");
+        let (follow_tx, follow_rx) = tokio::sync::mpsc::unbounded_channel();
+        follow_tx.send("again".into()).unwrap();
+        let out = agent
+            .run_with_steering_and_followup("go", &ToolContext::new("/tmp"), None, None, Some(follow_rx))
+            .await
+            .unwrap();
+        assert_eq!(out, "second");
+        match &agent.messages[2] {
+            Message::User { content } => assert_eq!(content, "again"),
+            other => panic!("expected follow-up user message, got {other:?}"),
+        }
+        assert_eq!(agent.messages.len(), 4);
     }
 }

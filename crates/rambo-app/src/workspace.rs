@@ -45,7 +45,7 @@ impl RamboApp {
                     }))
                     .flex_1().w_full().p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
                     .overflow_y_scroll()
-                    .child(lines(&format!("{}▌", self.editor_content), 600)),
+                    .child(lines(&cursor_text(&self.editor_content, self.editor_cursor), 600)),
             )
     }
 

@@ -102,6 +102,7 @@ impl RamboApp {
             .map(|b| String::from_utf8_lossy(&b).to_string())
             .unwrap_or_default();
         self.editor_content = content;
+        self.editor_cursor = self.editor_content.len();
         self.editor_path = Some(full);
         self.editor_dirty = false;
         self.page = Page::Files;
@@ -180,6 +181,7 @@ impl RamboApp {
             }
         };
         self.project_input = project.to_string_lossy().into_owned();
+        self.project_cursor = self.project_input.len();
         self.project = project.clone();
         self.host.ctx.cwd = project.clone();
         self.host.ctx.workspace = project.clone();
@@ -197,6 +199,7 @@ impl RamboApp {
         self.usage_total = total;
         self.last_input_tokens = last;
         self.chat_input.clear();
+        self.chat_cursor = 0;
         self.current_prompt = None;
         self.files = list_project_files(&project);
         self.snapshots = SnapshotStore::new(&root, &project);
@@ -207,6 +210,7 @@ impl RamboApp {
             self.terminal_text.clear();
         }
         self.editor_content.clear();
+        self.editor_cursor = 0;
         self.editor_path = None;
         self.editor_dirty = false;
         self.expanded_tools.clear();

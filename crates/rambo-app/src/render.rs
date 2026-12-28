@@ -1,6 +1,6 @@
 use crate::icons::*;
 use crate::theme::*;
-use crate::{Item, Page, RamboApp};
+use crate::{Item, Page, RamboApp, SendMode};
 use gpui::prelude::*;
 use gpui::{
     Context, Div, ElementId, FontWeight, InteractiveElement, MouseButton, Render, SharedString, Window, div,
@@ -197,6 +197,25 @@ impl RamboApp {
                         cx.notify();
                     })),
             )
+            .child(
+                pill(
+                    "pill-send-mode",
+                    format!(
+                        "Mode: {} ▾",
+                        match self.send_mode {
+                            SendMode::Steer => "Steer",
+                            SendMode::Queue => "Queue",
+                        }
+                    ),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.send_mode = match this.send_mode {
+                        SendMode::Steer => SendMode::Queue,
+                        SendMode::Queue => SendMode::Steer,
+                    };
+                    cx.notify();
+                })),
+            )
             .child(pill(
                 "pill-tokens",
                 format!(
@@ -224,7 +243,10 @@ impl RamboApp {
                 .child(
                     div().w(px(780.)).flex().flex_col().gap_1()
                         .child(div().text_color(rgb(MUTED)).text_xs().child(if self.running {
-                            "Working… (Enter to steer/queue next instruction · Shift+Enter newline)"
+                            match self.send_mode {
+                                SendMode::Steer => "Working… (Enter to steer · Shift+Enter newline)",
+                                SendMode::Queue => "Working… (Enter to queue follow-up · Shift+Enter newline)",
+                            }
                         } else {
                             "Enter to send · Shift+Enter newline"
                         }))
@@ -241,7 +263,7 @@ impl RamboApp {
                                 .child(if self.chat_input.is_empty() {
                                     div().text_color(rgb(MUTED)).child("Ask Rambo to do anything…")
                                 } else {
-                                    lines(&format!("{}▌", self.chat_input), 9)
+                                    lines(&cursor_text(&self.chat_input, self.chat_cursor), 9)
                                 }),
                         )
                         .child(pills),

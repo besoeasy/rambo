@@ -110,6 +110,16 @@ pub(crate) fn tail_lines(text: &str, max: usize) -> String {
     text.lines().skip(total - max).collect::<Vec<_>>().join("\n")
 }
 
+/// `text` with a block caret inserted at byte-offset `cursor`
+/// (clamped to a char boundary).
+pub(crate) fn cursor_text(text: &str, cursor: usize) -> String {
+    let mut c = cursor.min(text.len());
+    while c > 0 && !text.is_char_boundary(c) {
+        c -= 1;
+    }
+    format!("{}▌{}", &text[..c], &text[c..])
+}
+
 pub(crate) fn label(text: &'static str, color: u32) -> Div {
     div()
         .text_color(rgb(color))

@@ -48,6 +48,15 @@ pub enum Page {
     Settings,
 }
 
+/// What Enter does while a run is in flight (composer pill toggles):
+/// Steer injects after the current turn; Queue waits until the run
+/// finishes, then starts the next turn (follow-up semantics).
+#[derive(Clone, Copy, PartialEq)]
+pub enum SendMode {
+    Steer,
+    Queue,
+}
+
 #[derive(Clone, PartialEq)]
 pub enum Item {
     User(String),
@@ -68,6 +77,13 @@ pub struct RamboApp {
     pub model_focus: FocusHandle,
     pub base_focus: FocusHandle,
     pub key_focus: FocusHandle,
+    // Byte-offset cursors for each text input (see actions::apply_edit).
+    pub project_cursor: usize,
+    pub model_cursor: usize,
+    pub base_cursor: usize,
+    pub key_cursor: usize,
+    pub chat_cursor: usize,
+    pub editor_cursor: usize,
     pub session: Session,
     pub sessions: Vec<PathBuf>,
     pub transcript: Vec<Item>,
@@ -101,6 +117,8 @@ pub struct RamboApp {
     pub snapshots: SnapshotStore,
     pub snapshot_count: usize,
     pub steer_tx: Option<mpsc::UnboundedSender<String>>,
+    pub follow_tx: Option<mpsc::UnboundedSender<String>>,
+    pub send_mode: SendMode,
     pub usage_total: Usage,
     /// Prompt tokens of the most recent model request (context size),
     /// as opposed to usage_total which sums billed tokens over all turns.
@@ -164,6 +182,10 @@ impl RamboApp {
         let key_input = host.settings.api_key.clone().unwrap_or_default();
         let model_input = host.settings.model.clone();
         let base_input = host.settings.base_url.clone();
+        let project_cursor = project.to_string_lossy().len();
+        let model_cursor = model_input.len();
+        let base_cursor = base_input.len();
+        let key_cursor = key_input.len();
         let mut app = Self {
             host,
             tools,
@@ -176,6 +198,12 @@ impl RamboApp {
             model_focus,
             base_focus,
             key_focus,
+            project_cursor,
+            model_cursor,
+            base_cursor,
+            key_cursor,
+            chat_cursor: 0,
+            editor_cursor: 0,
             session,
             sessions,
             transcript,
@@ -206,6 +234,8 @@ impl RamboApp {
             snapshots,
             snapshot_count,
             steer_tx: None,
+            follow_tx: None,
+            send_mode: SendMode::Steer,
             usage_total,
             last_input_tokens,
         };
@@ -257,13 +287,29 @@ impl RamboApp {
             return;
         }
         if self.running {
-            if let Some(tx) = &self.steer_tx {
-                let _ = tx.send(text.clone());
-                self.chat_input.clear();
-                self.transcript.push(Item::Info(format!("Queued steering: {}", text)));
-                self.status = "Steering queued…".into();
-            } else {
-                self.status = "Agent is busy (no steering channel)".into();
+            match self.send_mode {
+                SendMode::Steer => {
+                    if let Some(tx) = &self.steer_tx {
+                        let _ = tx.send(text.clone());
+                        self.chat_input.clear();
+                        self.chat_cursor = 0;
+                        self.transcript.push(Item::Info(format!("Queued steering: {}", text)));
+                        self.status = "Steering queued…".into();
+                    } else {
+                        self.status = "Agent is busy (no steering channel)".into();
+                    }
+                }
+                SendMode::Queue => {
+                    if let Some(tx) = &self.follow_tx {
+                        let _ = tx.send(text.clone());
+                        self.chat_input.clear();
+                        self.chat_cursor = 0;
+                        self.transcript.push(Item::Info(format!("Queued follow-up: {}", text)));
+                        self.status = "Follow-up queued…".into();
+                    } else {
+                        self.status = "Agent is busy (no follow-up channel)".into();
+                    }
+                }
             }
             cx.notify();
             return;
@@ -271,6 +317,7 @@ impl RamboApp {
         let _ = self.snapshots.snapshot("turn");
         self.snapshot_count = self.snapshots.list().len();
         self.chat_input.clear();
+        self.chat_cursor = 0;
         self.transcript.push(Item::User(text.clone()));
         self.running = true;
         self.edited = false;
@@ -289,13 +336,15 @@ impl RamboApp {
         let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
         let (steer_tx, steer_rx) = mpsc::unbounded_channel::<String>();
         self.steer_tx = Some(steer_tx);
+        let (follow_tx, follow_rx) = mpsc::unbounded_channel::<String>();
+        self.follow_tx = Some(follow_tx);
 
         let verify_project = self.project.clone();
         rt().spawn(async move {
             let mut agent = Agent::new(provider, model, prompt).with_tools(tools);
             agent.messages = seed;
             agent.verify = Some(Arc::new(rambo_host::verify::ProjectVerify::new(verify_project)));
-            let _ = agent.run_with_steering(&text, &ctx, Some(&tx), Some(steer_rx)).await;
+            let _ = agent.run_with_steering_and_followup(&text, &ctx, Some(&tx), Some(steer_rx), Some(follow_rx)).await;
         });
 
         cx.spawn(async move |this, cx| {
@@ -403,6 +452,7 @@ impl RamboApp {
                 }
                 self.running = false;
                 self.steer_tx = None;
+                self.follow_tx = None;
                 self.current_prompt = None;
                 if self.edited {
                     self.transcript.push(Item::Info(

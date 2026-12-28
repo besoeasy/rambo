@@ -314,7 +314,7 @@ impl RamboApp {
                     .on_key_down(cx.listener(Self::on_project_key))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.project_focus, cx); }))
                     .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
-                    .child(format!("{}▌", self.project_input)),
+                    .child(cursor_text(&self.project_input, self.project_cursor)),
             )
             .child(btn("open-project", "Open project", ACCENT).on_click(cx.listener(|this, _, _, cx| this.open_project(cx))))
             .child(label("MODEL", MUTED).mt_2())
@@ -323,7 +323,7 @@ impl RamboApp {
                     .on_key_down(cx.listener(Self::on_model_key))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.model_focus, cx); }))
                     .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
-                    .child(format!("{}▌", self.model_input)),
+                    .child(cursor_text(&self.model_input, self.model_cursor)),
             )
             .child(label("BASE URL", MUTED))
             .child(
@@ -331,7 +331,7 @@ impl RamboApp {
                     .on_key_down(cx.listener(Self::on_base_key))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.base_focus, cx); }))
                     .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
-                    .child(format!("{}▌", self.base_input)),
+                    .child(cursor_text(&self.base_input, self.base_cursor)),
             )
             .child(label("API KEY", MUTED))
             .child(
@@ -339,7 +339,7 @@ impl RamboApp {
                     .on_key_down(cx.listener(Self::on_key_key))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.key_focus, cx); }))
                     .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
-                    .child(format!("{}▌", if self.key_input.is_empty() { "" } else { "••••••••" })),
+                    .child(cursor_text(if self.key_input.is_empty() { "" } else { "••••••••" }, self.key_cursor)),
             )
             .child(btn("save-settings", "Save settings", GREEN).on_click(cx.listener(|this, _, _, cx| this.save_settings(cx))))
             .child(label("STATISTICS", MUTED).mt_3())
