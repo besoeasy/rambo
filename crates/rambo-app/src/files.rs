@@ -224,7 +224,7 @@ impl RamboApp {
                     .pr_2()
                     .rounded_md()
                     .border_l_2()
-                    .border_color(rgb(if selected { TEXT } else { PANEL }))
+                    .border_color(rgb(if selected { ACCENT } else { PANEL }))
                     .bg(rgb(if selected { PANEL2 } else { PANEL }))
                     .hover(|s| s.bg(rgb(PANEL2)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_file(&open_rel, cx)))

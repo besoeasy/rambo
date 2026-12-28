@@ -15,9 +15,9 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-pub const TERM_BG: u32 = 0x09090b;
-pub const TERM_FG: u32 = 0xededed;
-pub const TERM_SEL_BG: u32 = 0x1e3a5f;
+pub const TERM_BG: u32 = 0x100e0d;
+pub const TERM_FG: u32 = 0xebe7dc;
+pub const TERM_SEL_BG: u32 = 0x3a3734;
 const INITIAL_COLS: usize = 120;
 const INITIAL_ROWS: usize = 30;
 

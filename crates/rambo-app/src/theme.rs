@@ -5,24 +5,28 @@ use gpui::{
 };
 use gpui_component::text::TextViewStyle;
 
-// Monochrome surface ramp inspired by Apple/Vercel dark UI:
-// DARK (wells/code) < BG (page) < PANEL (chrome/cards) < PANEL2 (rows)
-// < HOVER (hover/selected). Accent is reserved for focus, links and
-// small status marks; primary actions are white like Vercel's CTA.
-pub(crate) const DARK: u32 = 0x050506;
-pub(crate) const BG: u32 = 0x09090b;
-pub(crate) const PANEL: u32 = 0x111113;
-pub(crate) const PANEL2: u32 = 0x18181b;
-pub(crate) const HOVER: u32 = 0x232327;
-pub(crate) const BORDER: u32 = 0x27272a;
-pub(crate) const BORDER_HI: u32 = 0x3f3f46;
-pub(crate) const TEXT: u32 = 0xfafafa;
-pub(crate) const MUTED: u32 = 0xa1a1aa;
-pub(crate) const ACCENT: u32 = 0x3291ff;
-pub(crate) const ACCENT_HI: u32 = 0x64b5ff;
-pub(crate) const GREEN: u32 = 0x4ade80;
-pub(crate) const YELLOW: u32 = 0xfbbf24;
-pub(crate) const RED: u32 = 0xf87171;
+// OpenChamber-inspired warm ink surface ramp:
+// DARK (code/wells) < BG (canvas) < PANEL (chrome/cards) < PANEL2 (tiles)
+// < HOVER (hover/active). Primary accent is terracotta; info/links are
+// teal; everything else stays in warm neutral ink.
+pub(crate) const DARK: u32 = 0x100e0d;
+pub(crate) const BG: u32 = 0x120f0e;
+pub(crate) const PANEL: u32 = 0x171514;
+pub(crate) const PANEL2: u32 = 0x1b1918;
+pub(crate) const HOVER: u32 = 0x242220;
+pub(crate) const POPOVER: u32 = 0x22201f;
+pub(crate) const BORDER: u32 = 0x2a2827;
+pub(crate) const BORDER_HI: u32 = 0x504e4c;
+pub(crate) const TEXT: u32 = 0xebe7dc;
+pub(crate) const MUTED: u32 = 0x9a978d;
+pub(crate) const ACCENT: u32 = 0xda7c47;
+pub(crate) const ACCENT_HI: u32 = 0xeb8c57;
+pub(crate) const INFO: u32 = 0x5d99a9;
+pub(crate) const GREEN: u32 = 0x76ad4f;
+pub(crate) const YELLOW: u32 = 0xd4952a;
+pub(crate) const RED: u32 = 0xda5b4a;
+pub(crate) const USER_BG: u32 = 0x2d1c12;
+pub(crate) const USER_BORDER: u32 = 0x3d2a1e;
 
 /// Spacing scale (px): use for page padding / gaps instead of ad-hoc
 /// values — 4 (XS, icon-label), 8 (SM, rows), 12 (MD, page padding),
@@ -41,8 +45,8 @@ pub(crate) const SP_LG: f32 = 16.;
 /// value is the neutral secondary button.
 pub(crate) fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, bg: u32) -> Stateful<Div> {
     let (fill, fg, border, hover_fill, hover_fg) = match bg {
-        // Vercel-style primary CTA: crisp white on near-black.
-        ACCENT => (TEXT, BG, TEXT, 0xe4e4e7, BG),
+        // OpenChamber primary action: terracotta on warm ink.
+        ACCENT => (ACCENT, DARK, ACCENT, ACCENT_HI, DARK),
         GREEN => (PANEL2, GREEN, BORDER, HOVER, GREEN),
         RED => (PANEL2, RED, BORDER, HOVER, RED),
         YELLOW => (PANEL2, YELLOW, BORDER, HOVER, YELLOW),
@@ -74,7 +78,7 @@ pub(crate) fn tab_btn(id: &'static str, label: &'static str, active: bool) -> St
         .text_color(rgb(if active { TEXT } else { MUTED }))
         .font_weight(if active { FontWeight::MEDIUM } else { FontWeight::NORMAL })
         .border_b_2()
-        .border_color(rgb(if active { TEXT } else { PANEL }))
+        .border_color(rgb(if active { ACCENT } else { PANEL }))
         .child(label)
 }
 
@@ -82,7 +86,7 @@ pub(crate) fn tab_btn(id: &'static str, label: &'static str, active: bool) -> St
 /// tiny label under it and a soft highlight on the active page.
 pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], label: &str, active: bool, badge: bool) -> Stateful<Div> {
     let color = if active { TEXT } else { MUTED };
-    let icon_color = if active { TEXT } else { MUTED };
+    let icon_color = if active { ACCENT } else { MUTED };
     let mut label_row = div()
         .flex()
         .flex_row()
@@ -109,6 +113,7 @@ pub(crate) fn rail_btn(id: &'static str, data: &'static [u8], label: &str, activ
         .rounded_md()
         .cursor_pointer()
         .bg(rgb(if active { PANEL2 } else { PANEL }))
+        .rounded(px(9.))
         .border_1()
         .border_color(rgb(if active { BORDER } else { PANEL }))
         .hover(|s| s.bg(rgb(PANEL2)))
@@ -136,19 +141,19 @@ pub(crate) fn pill(id: &'static str, text: String) -> Stateful<Div> {
 /// TextView is tuned for documentation pages by default).
 pub(crate) fn chat_markdown_style() -> TextViewStyle {
     let mut code = StyleRefinement::default();
-    code = code.p_3().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER));
+    code = code.p_3().rounded(px(12.)).bg(rgb(DARK)).border_1().border_color(rgb(BORDER));
     let mut style = TextViewStyle::default()
         .paragraph_gap(rems(0.5))
         .heading_font_size(|level, _base| match level {
-            1 => px(20.),
-            2 => px(17.),
+            1 => px(18.),
+            2 => px(16.),
             3 => px(15.),
             _ => px(14.),
         })
         .code_block(code)
         .inline_code(HighlightStyle {
-            color: Some(rgb(TEXT).into()),
-            background_color: Some(rgb(PANEL2).into()),
+            color: Some(rgb(0x99b985).into()),
+            background_color: Some(rgb(PANEL).into()),
             ..Default::default()
         });
     style.highlight_theme = gpui_component::highlighter::HighlightTheme::default_dark();
@@ -195,13 +200,13 @@ pub(crate) fn cursor_text(text: &str, cursor: usize) -> String {
 /// One unified-diff line, tinted by kind (+ green, - red, @@ blue).
 pub(crate) fn diff_line_div(line: &str) -> Div {
     let (color, bg): (u32, u32) = if line.starts_with('+') && !line.starts_with("+++") {
-        (GREEN, 0x102418)
+        (GREEN, 0x1c2618)
     } else if line.starts_with('-') && !line.starts_with("---") {
-        (RED, 0x2a1418)
+        (RED, 0x2e1c1a)
     } else if line.starts_with("@@") {
-        (ACCENT, 0x111827)
+        (INFO, 0x1b2526)
     } else {
-        (MUTED, 0x0b0b0d)
+        (MUTED, 0x0e0c0b)
     };
     div()
         .w_full()

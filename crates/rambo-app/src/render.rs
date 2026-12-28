@@ -18,10 +18,10 @@ impl RamboApp {
                 .gap_1()
                 .px_3()
                 .py_2()
-                .rounded_lg()
-                .bg(rgb(PANEL))
+                .rounded(px(12.))
+                .bg(rgb(USER_BG))
                 .border_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgb(USER_BORDER))
                 .child(div().text_xs().text_color(rgb(MUTED)).child("You"))
                 .child(div().text_color(rgb(TEXT)).child(lines(t, 200))),
             Item::Assistant { text, streaming } => div()
@@ -151,7 +151,7 @@ impl RamboApp {
         if let Some(p) = self.pending_permissions.front() {
             let title = format!("{}  {}", p.tool, truncate(&p.args.to_string(), 220));
             out.push(
-                div().flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(PANEL))
+                div().flex().flex_col().gap_2().p_3().rounded(px(12.)).bg(rgb(PANEL))
                     .border_1().border_color(rgb(BORDER)).border_l_2().border_color(rgb(YELLOW))
                     .child(tag("Permission required", YELLOW))
                     .child(title)
@@ -177,7 +177,7 @@ impl RamboApp {
                 .flex_col()
                 .gap_2()
                 .p_3()
-                .rounded_md()
+                .rounded(px(12.))
                 .bg(rgb(PANEL))
                 .border_1()
                 .border_color(rgb(BORDER))
@@ -235,7 +235,7 @@ impl RamboApp {
             let tool = p.request.tool.clone();
             let cmd = p.request.command.clone();
             out.push(
-                div().flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(PANEL))
+                div().flex().flex_col().gap_2().p_3().rounded(px(12.)).bg(rgb(PANEL))
                     .border_1().border_color(rgb(BORDER)).border_l_2().border_color(rgb(ACCENT))
                     .child(tag("Tool install needed", ACCENT))
                     .child(format!("Rambo paused: run this one-liner for {tool}, then click Done, rescan:"))
@@ -346,7 +346,7 @@ impl RamboApp {
         if !self.trust_banner_dismissed && !self.host.trust.is_trusted(&self.project) {
             col = col.child(
                 div().px_4().pt_3().child(
-                    div().flex().flex_row().gap_2().items_center().px_3().py_2().rounded_md()
+                    div().flex().flex_row().gap_2().items_center().px_3().py_2().rounded(px(12.))
                         .bg(rgb(PANEL)).border_1().border_color(rgb(BORDER))
                         .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(
                             "Project not trusted yet — trust it to load .rambo/plugins, .rambo/mcp.json and project skills (.agents/skills).",
@@ -434,7 +434,7 @@ impl RamboApp {
                                 .bg(rgb(PANEL))
                                 .border_1()
                                 .border_color(rgb(BORDER))
-                                .rounded_lg(),
+                                .rounded(px(12.)),
                         )
                         .child(pills),
                 ),
@@ -473,13 +473,15 @@ impl RamboApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_md()
-                    .bg(rgb(TEXT))
+                    .rounded(px(9.))
+                    .bg(rgb(PANEL2))
+                    .border_1()
+                    .border_color(rgb(BORDER))
                     .child(
                         div()
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(BG))
+                            .text_color(rgb(ACCENT))
                             .child("R"),
                     ),
             );

@@ -48,7 +48,7 @@ pub(crate) fn render_diff_card(project: &Path, rel: &str, max_lines: usize) -> D
     div()
         .flex()
         .flex_col()
-        .rounded_md()
+        .rounded(px(12.))
         .border_1()
         .border_color(rgb(BORDER))
         .bg(rgb(DARK))

@@ -94,12 +94,12 @@ pub fn highlight_lines(text: &str, path: Option<&Path>, max_lines: usize, cursor
                 Some(c) if c > start && c < end => {
                     // Split this run around the caret.
                     ranges.push((dstart..c, hl_style(style)));
-                    ranges.push((c..c + 3, HlStyle { color: 0x3291ff, italic: false, bold: false }));
+                    ranges.push((c..c + 3, HlStyle { color: 0xda7c47, italic: false, bold: false }));
                     ranges.push((c + 3..dend + 3, hl_style(style)));
                     shift = 3;
                 }
                 Some(c) if c == start => {
-                    ranges.push((dstart..dstart + 3, HlStyle { color: 0x3291ff, italic: false, bold: false }));
+                    ranges.push((dstart..dstart + 3, HlStyle { color: 0xda7c47, italic: false, bold: false }));
                     ranges.push((dstart + 3..dend + 3, hl_style(style)));
                     shift = 3;
                 }
@@ -108,7 +108,7 @@ pub fn highlight_lines(text: &str, path: Option<&Path>, max_lines: usize, cursor
             offset = end;
         }
         if col == Some(line.len()) {
-            ranges.push((offset..offset + 3, HlStyle { color: 0x3291ff, italic: false, bold: false }));
+            ranges.push((offset..offset + 3, HlStyle { color: 0xda7c47, italic: false, bold: false }));
         }
         match col {
             Some(c) => {
@@ -155,7 +155,7 @@ mod tests {
     fn caret_inserted_at_cursor() {
         let lines = highlight_lines("abcd", Some(Path::new("a.txt")), 10, 2);
         assert_eq!(lines[0].text, "ab▌cd");
-        assert!(lines[0].ranges.iter().any(|(r, s)| r.start == 2 && r.end == 5 && s.color == 0x3291ff));
+        assert!(lines[0].ranges.iter().any(|(r, s)| r.start == 2 && r.end == 5 && s.color == 0xda7c47));
     }
 
     #[test]

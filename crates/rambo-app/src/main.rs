@@ -14,7 +14,7 @@ mod theme;
 mod workspace;
 
 use gates::{InstallGateTool, InstallPrompt, PermissionPrompt, PermissionTool, QuestionPrompt, QuestionTool};
-use gpui::{App, AppContext, Bounds, Context, FocusHandle, KeyBinding, Window, WindowBounds, WindowOptions, px, rgb, size};
+use gpui::{App, AppContext, Bounds, Context, FocusHandle, KeyBinding, Window, WindowBounds, WindowOptions, px, rgba, rgb, size};
 use palette::{CloseOverlay, OpenFilesPalette, OpenPalette, SwitchChanges, SwitchChat, SwitchFiles, SwitchSettings, SwitchSystem, SwitchTerminal, SwitchTools};
 use gpui_platform::application;
 use rambo_agent::{Agent, AgentEvent, Tool};
@@ -782,7 +782,7 @@ fn main() {
         gpui_component::theme::Theme::update(cx, |t| {
             t.font_size = px(14.);
             t.mono_font_size = px(13.);
-            t.radius = px(8.);
+            t.radius = px(9.);
             t.radius_lg = px(12.);
             let c = &mut t.colors;
             c.background = rgb(theme::BG).into();
@@ -807,10 +807,11 @@ fn main() {
             c.warning = rgb(theme::YELLOW).into();
             c.info = rgb(theme::ACCENT).into();
             c.caret = rgb(theme::ACCENT).into();
-            c.ring = rgb(theme::ACCENT).into();
-            c.link = rgb(theme::ACCENT).into();
-            c.link_hover = rgb(theme::ACCENT_HI).into();
-            c.link_active = rgb(theme::ACCENT_HI).into();
+            c.ring = rgba(0xda7c4799).into();
+            c.link = rgb(theme::INFO).into();
+            c.link_hover = rgb(0x6ba7b8).into();
+            c.link_active = rgb(0x6ba7b8).into();
+            c.selection = rgba(0xc8c6c52b).into();
             c.list = rgb(theme::PANEL).into();
             c.list_hover = rgb(theme::PANEL2).into();
             c.list_active = rgb(theme::PANEL2).into();
