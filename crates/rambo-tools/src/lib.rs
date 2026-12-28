@@ -8,6 +8,7 @@ pub mod bash;
 pub mod fs_tools;
 pub mod git;
 pub mod system;
+pub mod todo;
 pub mod util;
 
 pub fn coding_tools() -> Vec<Arc<dyn Tool>> {
@@ -39,6 +40,8 @@ pub fn system_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(system::NetworkTool),
         Arc::new(system::ListToolsTool),
         Arc::new(system::InstallTool),
+        Arc::new(todo::TodoWriteTool),
+        Arc::new(todo::TodoReadTool),
     ]
 }
 
