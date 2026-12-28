@@ -184,9 +184,11 @@ impl RamboApp {
         let word = ks.modifiers.control || ks.modifiers.alt;
         match key {
             "enter" => {
-                let mut line = std::mem::take(&mut self.terminal_input);
-                line.push('\n');
-                self.terminal_write(line.as_bytes());
+                // Characters were already sent to the shell as typed (the
+                // shell echoes them); only submit the line here. Re-sending
+                // `terminal_input` here duplicated the command (lsls).
+                self.terminal_input.clear();
+                self.terminal_write(b"\n");
             }
             "backspace" => {
                 if self.terminal_input.pop().is_some() {
