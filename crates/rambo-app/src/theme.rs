@@ -131,7 +131,7 @@ pub(crate) fn pill(id: &'static str, text: String) -> Stateful<Div> {
 pub(crate) fn chat_markdown_style() -> TextViewStyle {
     let mut code = StyleRefinement::default();
     code = code.p_3().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER));
-    TextViewStyle::default()
+    let mut style = TextViewStyle::default()
         .paragraph_gap(rems(0.5))
         .heading_font_size(|level, _base| match level {
             1 => px(20.),
@@ -144,7 +144,9 @@ pub(crate) fn chat_markdown_style() -> TextViewStyle {
             color: Some(rgb(ACCENT).into()),
             background_color: Some(rgb(PANEL2).into()),
             ..Default::default()
-        })
+        });
+    style.highlight_theme = gpui_component::highlighter::HighlightTheme::default_dark();
+    style
 }
 
 pub(crate) fn lines(text: &str, max_lines: usize) -> Div {
