@@ -7,7 +7,7 @@ pub mod plugins;
 pub mod prompt;
 pub mod skills;
 
-use config::{Paths, Settings, TrustStore};
+pub use config::{Paths, Settings, TrustStore};
 use rambo_agent::{Agent, Tool, ToolContext};
 use rambo_ai::Provider;
 use rambo_tools::system::{HostTool, scan_host_tools};
