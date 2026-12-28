@@ -136,15 +136,18 @@ impl RamboApp {
         };
         let files = list_project_files(&project);
 
+        let key_input = host.settings.api_key.clone().unwrap_or_default();
+        let model_input = host.settings.model.clone();
+        let base_input = host.settings.base_url.clone();
         let mut app = Self {
             host,
             tools,
             project: project.clone(),
             project_input: project.to_string_lossy().to_string(),
             project_focus,
-            model_input: host.settings.model.clone(),
-            base_input: host.settings.base_url.clone(),
-            key_input: host.settings.api_key.clone().unwrap_or_default(),
+            model_input,
+            base_input,
+            key_input,
             model_focus,
             base_focus,
             key_focus,
