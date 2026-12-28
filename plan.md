@@ -150,9 +150,11 @@ Linux-only; desktop integration is left to AppImageLauncher/Gear Lever
 | 13 | Plugins | **External processes over JSON-RPC** (any language); no in-process plugin code |
 | 14 | Bundled tools | Pack **12 most-needed tools** + Python in the AppImage (§6.2); keep the AppImage lean |
 | 15 | Python | **Bundle embeddable/relocatable Python** (python-build-standalone) for plugins/scripts |
-| 16 | Default project | Opens `/tmp/besoeasy-rambo` when no project is chosen; Open Project dialog/`Ctrl+O`, drag-drop, recents |
+| 16 | Default project | Opens `/tmp/rambo` (created if missing) when no project is chosen; Open Project in Settings, drag-drop later, recents later. Supersedes the earlier `/tmp/besoeasy-rambo` default (migrated in `Settings::load`) |
 | 17 | GUI panels | Terminal, file showcase, file edit are Phase-1 workspace panels (GPUI components) |
 | 18 | Core instructions | Prefer tools + install missing; >500 lines ⇒ module/component; experiments in `/tmp`; after every edit, suggest next steps (§7) |
+| 19 | UI redesign (Codex-like, Variant C "Review Split") | **Pages, not one everything-at-once screen.** Slim icon rail switches whole pages (Chat, Files, Terminal, Changes, System, Tools, Settings). Chat page is split: centred transcript/composer left, permanent-but-collapsible Review pane right (Review diff with per-file Accept/Revert + snapshots, Terminal tab). Chosen 2026-12-28 from rendered mockups over Calm/Workbench/Palette-first and Codex Sidebar/Topbar alternatives |
+| 20 | Sessions under a project | **No session dangles alone.** Every session is created under exactly one canonical project directory (`~/.rambo/sessions/--<cwd>--/`, header `cwd` = project); failures fall back to the default project, never an unpersisted in-memory session. Picker groups sessions under their project (`list_projects`); opening a foreign-project session switches project context first |
 
 ---
 
@@ -216,21 +218,29 @@ Key semantics inherited from Pi:
 
 ## 5. GUI specification
 
-Layout (dense, keyboard-first):
+Layout — **Variant C "Codex Review Split"** (decision #19): a slim icon
+rail switches whole pages; the Chat page alone is split with the Review
+pane. Everything else is a full page, not a squeezed column.
 
 ```
-┌────────────┬──────────────────────────────┬─────────────────────┐
-│ Sessions   │  Chat transcript             │  Workspace tabs:    │
-│ tree graph │  tool cards · streaming      │  Changes │ Files    │
-│ + projects │  permission dialogs inline   │  Terminal │ System  │
-│            ├──────────────────────────────│                     │
-│            │  Composer (@files, images)   │                     │
-└────────────┴──────────────────────────────┴─────────────────────┘
+┌──┬───────────────────────────────┬──────────────────┐
+│RM│ Chat page                     │ Review │ Terminal│
+│ch│  centred transcript (≤780px)  │  per-file        │
+│fi│  collapsed tool rows ▸        │  Accept/Revert   │
+│>_│  ───────────────────────────  │  snapshots/undo  │
+│df│  composer + model/token pills │                  │
+│sy│                               │                  │
+│tl│ Files=tree+editor · Terminal · Changes ·         │
+│gr│ System · Tools · Settings = full pages           │
+└──┴───────────────────────────────┴──────────────────┘
 ```
 
-- **Sessions sidebar:** project switcher, session tree graph (navigate
-  branches visually — Pi's `/tree` made graphical), rename/fork/archive,
-  search, live status (working/waiting/done/failed), cost/token totals.
+- **Sessions picker:** the project chip in the chat header opens sessions
+  grouped under their owning project (`list_projects`), current project
+  highlighted, "+ New session" always under the current project (#20).
+  Session tree-graph navigation (Pi's `/tree` made graphical) remains a
+  later nicety; rename/fork/archive/search later; live status and
+  cost/token totals live in the composer pill row.
 - **Transcript:** virtualized streaming markdown, collapsible tool-call cards
   with raw output, inline diffs with per-hunk accept/reject, inline
   permission dialogs, "attach to chat" actions on terminal/file/selection.
@@ -255,12 +265,42 @@ Layout (dense, keyboard-first):
 - **Settings pages:** Model/accounts, Tools (bundled vs host-detected +
   versions + licenses), Plugins, MCP servers, Agents/pathways, Permissions
   rules editor, Skills, Keybindings, Themes, About/Licenses.
-- **Projects:** Open Project (`Ctrl+O`, native portal picker, drag-drop
-  folder, recents). Default when none chosen: **`/tmp/besoeasy-rambo`**
-  (created if missing) with a visible "scratch space — open a real project"
-  banner, since `/tmp` may be tmpfs/ephemeral.
+- **Projects:** Open Project (Settings page input; native portal picker and
+  drag-drop still later). Default when none chosen: **`/tmp/rambo`**
+  (created if missing — every session belongs to it, #16/#20), since `/tmp`
+  may be tmpfs/ephemeral.
 - **Shortcuts:** `Ctrl+\`` terminal, `Ctrl+P` files, `Ctrl+E` workspace
   panel, `Ctrl+Shift+D` changes, `Esc` abort, `Ctrl+O` open project.
+  (Planned page jumps `Ctrl+1…7` not yet wired — rail clicks today.)
+
+### 5.1 UI redesign status (2026-12-28, Variant C)
+
+Shipped:
+
+- Page routing + icon rail (`Page` enum, `render_rail`); Chat split with
+  Review pane (`Review | Terminal` tabs, per-file Accept = checkpoint
+  snapshot / Revert = `SnapshotStore::restore_file`), collapsible.
+- Files page = tree + editor split (no more tab jump on file open);
+  Settings page absorbs the old sidebar form (project/model/base URL/API
+  key, statistics); sidebar and permanent right column deleted.
+- Sessions-under-project invariant + grouped picker; default project
+  `/tmp/rambo` (single source `rambo_host::default_project`, settings
+  migration from `/tmp/besoeasy-rambo`).
+- Codex dressing (first pass): ghost buttons (accent = primary only),
+  centred ≤780px transcript, left-accent user messages, collapsed
+  click-to-expand tool rows, composer pills (model → Settings, tokens,
+  status). App split into `theme.rs` / `workspace.rs` / `panes.rs` /
+  `project.rs` (all <500 lines).
+
+Remaining (next steps):
+
+- Evaluate `gpui-component` 1.1.0 (pins `gpui =0.3.0`, as we do) for real
+  inputs/text editing, dialogs, scrollbars, syntax highlighting — spike
+  in `/tmp` first, check Wayland/X11 features + AppImage size.
+- Markdown rendering for assistant text; syntax-highlighted editor/diffs.
+- Keyboard page jumps (`Ctrl+1…7`, `Ctrl+K` palette) and focus handling.
+- Reasoning/approval composer pills (approval maps to permission rules;
+  reasoning needs a settings field), per-hunk accept/reject in Review.
 
 ---
 
@@ -499,7 +539,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 | Phase | Deliverable | Acceptance |
 |---|---|---|
 | **0 — Core skeleton** | Workspace (`rambo-ai/agent/session/tools/host`), OpenAI-compat streaming provider, agent loop with steering/abort, JSONL tree sessions, fake-provider tests | `cargo test` green offline; streams text + tool calls from a local mock server |
-| **1 — GUI MVP + packaging** | GPUI app: transcript/composer, sessions sidebar (tree graph), permission dialogs, Changes/snapshots, **Files panel (showcase + edit)**, **Terminal panel (PTY tabs)**, project open + default `/tmp/besoeasy-rambo`, core instructions (§7), Tier-1 coding tools, **AppImage pipeline (dual-arch) from day one** | Fix a bug end-to-end in the GUI against Ollama/OpenAI; AppImage launches on a bare container; bundled-tools check green |
+| **1 — GUI MVP + packaging** | GPUI app: transcript/composer, sessions sidebar (tree graph), permission dialogs, Changes/snapshots, **Files panel (showcase + edit)**, **Terminal panel (PTY tabs)**, project open + default `/tmp/rambo`, core instructions (§7), Tier-1 coding tools, **AppImage pipeline (dual-arch) from day one** | Fix a bug end-to-end in the GUI against Ollama/OpenAI; AppImage launches on a bare container; bundled-tools check green |
 | **2 — Code intelligence + system wedge** | LSP manager + diagnostics-after-edit, tree-sitter outline/repo-map, verify loop (build/test/lint/format), git tools, todos, `question`, background subagents + presets (`build/plan/explore/general/reviewer`), System panel + investigation tools + config dry-run/rollback | Agent self-corrects type errors without being told; "service down → diagnosis → fix → rollback path" completable in GUI |
 | **3 — Extensibility** | Plugin host (§9) + example plugins (Rust, Python-on-bundled) + GUI plugin management, MCP client (stdio/HTTP/OAuth), `codemode`, `tool_search`, skills + prompt templates full pass | Third-party Python plugin adds a tool + a `tool_call` hook with zero rambo changes; 100+ tool catalog stays usable via deferred loading |
 | **4 — Scale & polish** | Anthropic/Gemini providers + OAuth, virtual/router models, multi-run compare + Fusion, session goals, changes walkthrough, preview/attach-context, web/server mode (same frontend over axum+WS), `bwrap` sandbox mode, local-model panel, browser tool (host Chromium), themes/i18n | Long-running multi-agent tasks visible and steerable; optional encrypted remote access |

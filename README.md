@@ -16,9 +16,12 @@ OpenChamber), and decision log.
 - **One agent for code + machine** — read/write/edit/bash/grep/glob/ls, git,
   system info, processes, journal, systemd services, network, tool inventory,
   install handoff.
-- **GPUI desktop GUI** — streaming chat transcript, tool cards, Files panel,
-  editable editor, PTY terminal tabs, Changes + per-turn snapshot undo, System
-  and Tools panels, project switcher (default `/tmp/besoeasy-rambo`).
+- **GPUI desktop GUI (Codex-style)** — icon-rail pages instead of one
+  cramped screen: Chat (centred transcript, collapsible tool cards, composer
+  pills, split Review pane with per-file Accept/Revert + snapshot undo),
+  Files (tree + editable editor), Terminal, Changes, System, Tools, and
+  Settings pages. Sessions are grouped under their project in the header
+  picker; default project `/tmp/rambo` (created on launch).
 - **Permissions** — ordered `{action, resource, effect}` rules (last match
   wins); read-only auto-allowed, destructive shell asks via dialog; decisions
   appended to `~/.rambo/audit.jsonl`.
@@ -54,10 +57,10 @@ cargo build -p rambo-app        # debug GUI binary: target/debug/rambo
 Run the GUI:
 
 ```bash
-./target/debug/rambo /path/to/project    # or no arg -> /tmp/besoeasy-rambo
+./target/debug/rambo /path/to/project    # or no arg -> /tmp/rambo (created if missing)
 ```
 
-Configure in the GUI sidebar (Model, Base URL, API key + **Save settings**) or
+Configure on the GUI Settings page (gear in the rail: Model, Base URL, API key + **Save settings**) or
 edit `~/.rambo/settings.json`:
 
 ```json
@@ -65,7 +68,7 @@ edit `~/.rambo/settings.json`:
   "model": "gpt-4o-mini",
   "base_url": "https://api.openai.com/v1",
   "api_key": "sk-...",
-  "default_project": "/tmp/besoeasy-rambo"
+  "default_project": "/tmp/rambo"
 }
 ```
 

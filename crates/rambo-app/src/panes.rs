@@ -1,0 +1,289 @@
+//! Variant C panes: the Chat page's right-hand Review/Terminal split
+//! pane, the sessions-by-project picker, and the Settings page
+//! (extracted from the old always-on sidebar).
+
+use crate::project::changed_files;
+use crate::theme::*;
+use crate::{Page, RamboApp};
+use gpui::prelude::*;
+use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedString, div, px, rgb};
+use rambo_host::default_project;
+use rambo_session::list_projects;
+use std::path::Path;
+
+impl RamboApp {
+    pub(crate) fn render_review_pane(&mut self, cx: &mut Context<Self>) -> Div {
+        let on_review = !self.review_terminal;
+        let header = div()
+            .flex()
+            .flex_row()
+            .gap_1()
+            .items_center()
+            .p_2()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                tab_btn("rev-tab-review", "Review", on_review).on_click(cx.listener(|this, _, _, cx| {
+                    this.review_terminal = false;
+                    cx.notify();
+                })),
+            )
+            .child(
+                tab_btn("rev-tab-terminal", "Terminal", !on_review).on_click(cx.listener(|this, _, _, cx| {
+                    this.review_terminal = true;
+                    cx.notify();
+                })),
+            )
+            .child(div().flex_1())
+            .child(
+                btn("rev-hide", "Hide", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                    this.review_open = false;
+                    cx.notify();
+                })),
+            );
+        let body = if self.review_terminal {
+            self.render_review_terminal(cx)
+        } else {
+            self.render_review_files(cx)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .w(px(380.))
+            .h_full()
+            .bg(rgb(PANEL))
+            .border_l_1()
+            .border_color(rgb(BORDER))
+            .child(header)
+            .child(body)
+    }
+
+    fn render_review_files(&mut self, cx: &mut Context<Self>) -> Div {
+        let files = changed_files(&self.project);
+        let mut col = div().flex().flex_col().gap_2().p_2().flex_1().h_full();
+        col = col.child(
+            div().flex().flex_row().gap_2().items_center()
+                .child(label("CHANGES", ACCENT))
+                .child(div().text_color(rgb(MUTED)).child(format!("{} files · {} snapshots", files.len(), self.snapshot_count)))
+                .child(div().flex_1())
+                .child(btn("rev-accept-all", "Accept all", GREEN).on_click(cx.listener(|this, _, _, cx| {
+                    let _ = this.snapshots.snapshot("accepted");
+                    this.snapshot_count = this.snapshots.list().len();
+                    this.status = "Checkpoint saved (accepted current changes)".into();
+                    cx.notify();
+                }))),
+        );
+        if files.is_empty() {
+            col = col.child(
+                div().text_color(rgb(MUTED)).child(
+                    "No changes yet. Files the agent edits appear here with per-file Accept / Revert.",
+                ),
+            );
+        }
+        for rel in files {
+            let rel_accept = rel.clone();
+            let rel_revert = rel.clone();
+            let row = div()
+                .id(ElementId::from(SharedString::from(format!("rev-file-{rel}"))))
+                .flex()
+                .flex_row()
+                .gap_2()
+                .items_center()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(rgb(PANEL2))
+                .child(div().flex_1().child(SharedString::from(rel.clone())))
+                .child(
+                    btn(ElementId::from(SharedString::from(format!("rev-accept-{rel}"))), "Accept", GREEN)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let _ = this.snapshots.snapshot("accepted");
+                            this.snapshot_count = this.snapshots.list().len();
+                            this.status = format!("Accepted {rel_accept} (checkpoint saved)");
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    btn(ElementId::from(SharedString::from(format!("rev-revert-{rel}"))), "Revert", RED)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            match this.snapshots.restore_file(Path::new(&rel_revert)) {
+                                Ok(_) => {
+                                    this.status = format!("Reverted {rel_revert}");
+                                    if this.editor_path.as_ref() == Some(&this.project.join(&rel_revert)) {
+                                        this.editor_content = std::fs::read_to_string(this.project.join(&rel_revert)).unwrap_or_default();
+                                        this.editor_dirty = false;
+                                    }
+                                    this.refresh_files();
+                                    this.refresh_changes();
+                                }
+                                Err(e) => this.status = format!("Revert failed: {e}"),
+                            }
+                            cx.notify();
+                        })),
+                );
+            col = col.child(row);
+        }
+        col = col.child(
+            div().flex().flex_row().child(
+                btn("rev-undo-turn", format!("Undo last turn ({})", self.snapshot_count), RED)
+                    .on_click(cx.listener(|this, _, _, cx| this.undo_last_snapshot(cx))),
+            ),
+        );
+        col.child(
+            div().id("rev-scroll").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
+                .child(div().text_color(rgb(MUTED)).child("git status + diff --stat"))
+                .child(lines(&self.changes_text, 60)),
+        )
+    }
+
+    fn render_review_terminal(&mut self, cx: &mut Context<Self>) -> Div {
+        let out = self.terminal_text.clone();
+        let tail: String = out.chars().rev().take(4000).collect::<String>().chars().rev().collect();
+        div().flex().flex_col().gap_2().p_2().flex_1().h_full()
+            .child(
+                div().flex().flex_row().gap_2().items_center()
+                    .child(label("TERMINAL", ACCENT))
+                    .child(div().flex_1())
+                    .child(btn("rev-open-terminal", "Open page", ACCENT).on_click(cx.listener(|this, _, _, cx| {
+                        this.page = Page::Terminal;
+                        cx.notify();
+                    }))),
+            )
+            .child(
+                div().id("rev-term-scroll").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
+                    .child(lines(&tail, 200)),
+            )
+            .child(div().text_color(rgb(MUTED)).child("Live output from the project shell. Full terminal with input is its own page (rail: Terminal)."))
+    }
+
+    /// Sessions grouped under their owning project. Opening one also
+    /// switches project context when it belongs to another project.
+    pub(crate) fn render_session_picker(&mut self, cx: &mut Context<Self>) -> Div {
+        let projects = list_projects(&self.host.paths.root);
+        let mut col = div().id("sess-picker-scroll").flex().flex_col().gap_1().max_h(px(300.)).overflow_y_scroll();
+        col = col.child(
+            div().flex().flex_row().gap_2().items_center()
+                .child(label("SESSIONS BY PROJECT", ACCENT))
+                .child(div().flex_1())
+                .child(btn("sess-new", "New session", GREEN).on_click(cx.listener(|this, _, _, cx| {
+                    this.new_session(cx);
+                })))
+                .child(btn("sess-close", "Close", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                    this.show_sessions = false;
+                    cx.notify();
+                }))),
+        );
+        if projects.is_empty() {
+            col = col.child(div().text_color(rgb(MUTED)).child(format!(
+                "No sessions yet — sending a message creates one under {}.",
+                self.project.display()
+            )));
+        }
+        let current = self.project.clone();
+        let active_path = self.session.path.clone();
+        for (proj, sessions) in projects {
+            let badge = if proj == default_project() {
+                " · default project"
+            } else if proj == current {
+                " · current"
+            } else {
+                ""
+            };
+            col = col.child(
+                div().text_color(rgb(TEXT)).font_weight(gpui::FontWeight::BOLD).mt_2()
+                    .child(format!("{}{}", proj.display(), badge)),
+            );
+            for s in sessions.into_iter().take(8) {
+                let name = s
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let is_active = active_path.as_ref() == Some(&s);
+                let spath = s.clone();
+                col = col.child(
+                    div()
+                        .id(ElementId::from(SharedString::from(format!("sess-{name}"))))
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(if is_active { PANEL } else { PANEL2 }))
+                        .text_color(rgb(if is_active { ACCENT } else { TEXT }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.show_sessions = false;
+                            this.open_session(spath.clone(), cx);
+                        }))
+                        .child(format!("{}  {}", if is_active { "●" } else { "○" }, name)),
+                );
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded_md()
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .child(col)
+    }
+
+    pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> Div {
+        let stats = format!(
+            "tools loaded: {}\nhost inventory: {}\nsnapshots: {}\ntokens in {} / out {}\npermissions rules: {}\nstatus: {}",
+            self.tools.len(),
+            self.host.inventory.len(),
+            self.snapshot_count,
+            self.usage_total.input_tokens,
+            self.usage_total.output_tokens,
+            self.host.settings.permissions.len(),
+            self.status
+        );
+        div().flex().flex_col().flex_1().h_full().child(
+            div().id("settings-page-scroll").flex().flex_col().gap_2().p_4().flex_1().overflow_y_scroll()
+            .child(label("SETTINGS", ACCENT))
+            .child(div().text_color(rgb(MUTED)).child(format!(
+                "Sessions live under their project ({}/sessions). Default project: {} — a session is never created without one.",
+                "~/.rambo", default_project().display()
+            )))
+            .child(label("PROJECT", MUTED).mt_2())
+            .child(
+                div().id("project-input").track_focus(&self.project_focus)
+                    .on_key_down(cx.listener(Self::on_project_key))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.project_focus, cx); }))
+                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
+                    .child(format!("{}▌", self.project_input)),
+            )
+            .child(btn("open-project", "Open project", ACCENT).on_click(cx.listener(|this, _, _, cx| this.open_project(cx))))
+            .child(label("MODEL", MUTED).mt_2())
+            .child(
+                div().id("model-input").track_focus(&self.model_focus)
+                    .on_key_down(cx.listener(Self::on_model_key))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.model_focus, cx); }))
+                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
+                    .child(format!("{}▌", self.model_input)),
+            )
+            .child(label("BASE URL", MUTED))
+            .child(
+                div().id("base-input").track_focus(&self.base_focus)
+                    .on_key_down(cx.listener(Self::on_base_key))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.base_focus, cx); }))
+                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
+                    .child(format!("{}▌", self.base_input)),
+            )
+            .child(label("API KEY", MUTED))
+            .child(
+                div().id("key-input").track_focus(&self.key_focus)
+                    .on_key_down(cx.listener(Self::on_key_key))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.key_focus, cx); }))
+                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER)).w(px(520.))
+                    .child(format!("{}▌", if self.key_input.is_empty() { "" } else { "••••••••" })),
+            )
+            .child(btn("save-settings", "Save settings", GREEN).on_click(cx.listener(|this, _, _, cx| this.save_settings(cx))))
+            .child(label("STATISTICS", MUTED).mt_3())
+            .child(div().id("settings-scroll").p_2().rounded_md().bg(rgb(DARK)).child(lines(&stats, 20)))
+        )
+    }
+}

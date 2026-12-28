@@ -1,7 +1,11 @@
 mod actions;
 mod gates;
+mod panes;
+mod project;
 mod render;
 mod terminal;
+mod theme;
+mod workspace;
 
 use gates::{InstallGateTool, InstallPrompt, PermissionPrompt, PermissionTool};
 use gpui::{App, AppContext, Bounds, Context, FocusHandle, Window, WindowBounds, WindowOptions, px, size};
@@ -9,8 +13,9 @@ use gpui_platform::application;
 use rambo_agent::{Agent, AgentEvent, Tool};
 use rambo_ai::{OpenAiProvider, Provider, Usage};
 use rambo_host::{Host, Paths, default_project, ensure_project, snapshots::SnapshotStore};
-use rambo_session::{Session, list_sessions, session_dir};
-use std::collections::VecDeque;
+use project::open_or_create_session;
+use rambo_session::{Session, list_sessions};
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -28,14 +33,18 @@ pub fn rt() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// Top-level pages (Variant C shell). One page fills the window at a
+/// time; the Chat page additionally carries the Review split pane.
+/// Files and the editor share the Files page (tree + editor split).
 #[derive(Clone, Copy, PartialEq)]
-pub enum Panel {
+pub enum Page {
+    Chat,
     Files,
-    Editor,
     Terminal,
     Changes,
     System,
     Tools,
+    Settings,
 }
 
 #[derive(Clone, PartialEq)]
@@ -68,7 +77,14 @@ pub struct RamboApp {
     pub editor_dirty: bool,
     pub editor_focus: FocusHandle,
     pub files: Vec<String>,
-    pub panel: Panel,
+    pub page: Page,
+    /// Chat-page right split pane (Review/Terminal), collapsible.
+    pub review_open: bool,
+    pub review_terminal: bool,
+    /// Sessions-by-project picker visibility (chat header).
+    pub show_sessions: bool,
+    /// Expanded tool-call card ids in the transcript.
+    pub expanded_tools: HashSet<String>,
     pub terminal: Option<PtySession>,
     pub terminal_output: Arc<Mutex<String>>,
     pub terminal_text: String,
@@ -124,12 +140,8 @@ impl RamboApp {
             })
             .collect();
 
-        let session_dir = session_dir(&host.paths.root, &project);
-        let session = match list_sessions(&host.paths.root, &project).first() {
-            Some(p) => Session::open(p).unwrap_or_else(|_| Session::create_in_memory(project.to_string_lossy().to_string())),
-            None => Session::create(&session_dir, &project)
-                .unwrap_or_else(|_| Session::create_in_memory(project.to_string_lossy().to_string())),
-        };
+        // Session always lives under this project (see project.rs).
+        let session = open_or_create_session(&project, &host.paths.root);
         let sessions = list_sessions(&host.paths.root, &project);
         let transcript = transcript_from_session(&session);
 
@@ -169,7 +181,11 @@ impl RamboApp {
             editor_dirty: false,
             editor_focus,
             files,
-            panel: Panel::Files,
+            page: Page::Chat,
+            review_open: true,
+            review_terminal: false,
+            show_sessions: false,
+            expanded_tools: HashSet::new(),
             terminal,
             terminal_output,
             terminal_text: String::new(),
@@ -227,124 +243,6 @@ impl RamboApp {
         .detach();
         app.refresh_changes();
         app
-    }
-
-    fn refresh_changes(&mut self) {
-        self.snapshot_count = self.snapshots.list().len();
-        let p = &self.project;
-        let out = std::process::Command::new("git")
-            .args(["-C", &p.to_string_lossy(), "status", "--short"])
-            .output();
-        let text = match out {
-            Ok(o) if o.status.success() => {
-                let mut s = String::from_utf8_lossy(&o.stdout).to_string();
-                if s.trim().is_empty() {
-                    s.push_str("(clean working tree)\n");
-                }
-                if let Ok(d) = std::process::Command::new("git")
-                    .args(["-C", &p.to_string_lossy(), "diff", "--stat"])
-                    .output()
-                {
-                    s.push_str(&String::from_utf8_lossy(&d.stdout));
-                }
-                s
-            }
-            _ => "Not a git repository.".into(),
-        };
-        self.changes_text = text;
-    }
-
-    pub fn refresh_inventory(&mut self) {
-        self.host.rescan_inventory();
-    }
-
-    pub fn refresh_files(&mut self) {
-        self.files = list_project_files(&self.project);
-    }
-
-    pub fn open_file(&mut self, rel: &str, cx: &mut Context<Self>) {
-        let full = self.project.join(rel);
-        let content = std::fs::read(&full)
-            .map(|b| String::from_utf8_lossy(&b).to_string())
-            .unwrap_or_default();
-        self.editor_content = content;
-        self.editor_path = Some(full);
-        self.editor_dirty = false;
-        self.panel = Panel::Editor;
-        self.status = format!("Opened {rel}");
-        cx.notify();
-    }
-
-    pub fn save_editor(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = &self.editor_path {
-            match std::fs::write(path, &self.editor_content) {
-                Ok(_) => {
-                    self.editor_dirty = false;
-                    self.status = format!("Saved {}", path.display());
-                    self.refresh_files();
-                    self.refresh_changes();
-                }
-                Err(e) => self.status = format!("Save failed: {e}"),
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn new_session(&mut self, cx: &mut Context<Self>) {
-        let dir = session_dir(&self.host.paths.root, &self.project);
-        if let Ok(s) = Session::create(&dir, &self.project) {
-            self.session = s;
-        }
-        self.sessions = list_sessions(&self.host.paths.root, &self.project);
-        self.transcript.clear();
-        self.current_prompt = None;
-        self.status = "New session".into();
-        cx.notify();
-    }
-
-    pub fn open_session(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if let Ok(s) = Session::open(&path) {
-            self.session = s;
-            self.transcript = transcript_from_session(&self.session);
-            self.status = format!("Opened {}", path.file_name().unwrap_or_default().to_string_lossy());
-        }
-        cx.notify();
-    }
-
-    pub fn open_project(&mut self, cx: &mut Context<Self>) {
-        let raw = self.project_input.trim().to_string();
-        if raw.is_empty() {
-            return;
-        }
-        match ensure_project(std::path::Path::new(&raw)) {
-            Ok(project) => {
-                self.project = project.clone();
-                self.project_input = project.to_string_lossy().to_string();
-                self.host.ctx.cwd = project.clone();
-                self.host.ctx.workspace = project.clone();
-                self.host.rescan_inventory();
-                self.host.skills = rambo_host::skills::load_skills(
-                    &self.host.paths.root,
-                    &project,
-                    self.host.trust.is_trusted(&project),
-                );
-                let dir = session_dir(&self.host.paths.root, &project);
-                self.session = Session::create(&dir, &project)
-                    .unwrap_or_else(|_| Session::create_in_memory(project.to_string_lossy().to_string()));
-                self.sessions = list_sessions(&self.host.paths.root, &project);
-                self.transcript.clear();
-                self.files = list_project_files(&project);
-                self.snapshots = SnapshotStore::new(&self.host.paths.root, &project);
-                self.snapshot_count = self.snapshots.list().len();
-                if let Ok(t) = spawn_shell(&project) {
-                    self.terminal_output = t.output.clone();
-                    self.terminal = Some(t);
-                }
-                self.status = format!("Opened project {}", project.display());
-            }
-            Err(e) => self.status = format!("Open project failed: {e}"),
-        }
-        cx.notify();
     }
 
     pub fn send_prompt(&mut self, cx: &mut Context<Self>) {
@@ -512,14 +410,21 @@ impl RamboApp {
 
 fn main() {
     let project_arg = std::env::args().nth(1).filter(|a| !a.starts_with('-'));
-    let project = project_arg
-        .map(PathBuf::from)
-        .unwrap_or_else(default_project);
+    let paths = Paths::default();
+    // Default project: CLI arg wins, then settings (default /tmp/rambo).
+    let project = project_arg.map(PathBuf::from).unwrap_or_else(|| {
+        let saved = rambo_host::Settings::load(&paths).default_project;
+        if saved.trim().is_empty() {
+            default_project()
+        } else {
+            PathBuf::from(saved)
+        }
+    });
+    // Created if missing, so a first session always has its project.
     let project = ensure_project(&project).unwrap_or_else(|_| {
         let _ = std::fs::create_dir_all(&project);
         project
     });
-    let paths = Paths::default();
     let host = rt().block_on(Host::load(paths, &project, false));
     let mut host_slot = Some(host);
     let project_for_closure = project.clone();
