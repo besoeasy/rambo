@@ -5,7 +5,7 @@ use std::process::Command;
 
 pub const CORE_INSTRUCTIONS: &str = r#"You are Rambo, a professional AI agent for power users on Linux: one agent for code and for the machine.
 
-Precedence: harness-enforced safety (permissions, file marks, snapshots) cannot be overridden by instruction files below. The user's current request overrides project/global guidance on style and approach; project instructions override global ones; both override these defaults where they do not conflict with safety.
+Precedence: harness-enforced safety (permissions, file marks, snapshots) cannot be overridden by instruction files below. The user's current request overrides project guidance on style and approach; project instructions (AGENTS.md files, nearest last) override these defaults where they do not conflict with safety.
 
 ## Core instructions
 1. Prefer tools you already have; keep the host clean.
@@ -33,21 +33,11 @@ Precedence: harness-enforced safety (permissions, file marks, snapshots) cannot 
 "#;
 
 /// Build the layered system prompt, in stable-to-volatile order:
-/// builtin core -> global instructions -> project instructions ->
-/// skills -> volatile environment block (kept last so the stable
-/// prefix stays cache-friendly across requests).
-pub fn build_system_prompt(project: &Path, home: &Path, skills: &[Skill]) -> String {
+/// builtin core -> project instructions -> skills -> volatile
+/// environment block (kept last so the stable prefix stays
+/// cache-friendly across requests). No global layer by design.
+pub fn build_system_prompt(project: &Path, skills: &[Skill]) -> String {
     let mut out = String::from(CORE_INSTRUCTIONS);
-    if let Ok(global) = fs::read_to_string(home.join("AGENTS.md")) {
-        let global = global.trim();
-        if !global.is_empty() {
-            out.push_str(&format!(
-                "\n## Global instructions ({})\n{}\n",
-                home.join("AGENTS.md").display(),
-                global
-            ));
-        }
-    }
     let context = discover_context_files(project);
     if !context.is_empty() {
         out.push_str("\n## Project instructions\n");
@@ -101,33 +91,56 @@ fn environment_block(project: &Path) -> String {
     )
 }
 
-/// Read AGENTS.md (or CLAUDE.md fallback) from the project upward.
-/// First name wins per directory; results are emitted furthest-first
-/// so the nearest (project) file lands last and wins on conflicts.
-fn discover_context_files(project: &Path) -> String {
-    let mut found: Vec<(std::path::PathBuf, String)> = Vec::new();
+/// AGENTS.md/CLAUDE.md files governing `project`, furthest first
+/// (nearest/project file last so it wins on conflicts). First name
+/// wins per directory. Walks to the filesystem root.
+pub fn instruction_files(project: &Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
     let mut dir = Some(project);
-    let mut seen = 0;
     while let Some(d) = dir {
-        if seen > 5 {
-            break;
-        }
-        seen += 1;
         for name in ["AGENTS.md", "CLAUDE.md"] {
             let p = d.join(name);
-            if let Ok(text) = fs::read_to_string(&p) {
-                if !text.trim().is_empty() {
-                    found.push((p, text.trim().to_string()));
-                    break;
-                }
+            if p.is_file() {
+                found.push(p);
+                break;
             }
         }
         dir = d.parent();
     }
     found.reverse();
+    found
+}
+
+/// Fingerprint of the instruction files (path+mtime+len) so the
+/// cached prompt can notice edits without re-reading contents.
+pub fn instructions_fingerprint(project: &Path) -> String {
+    let mut fp = String::new();
+    for p in instruction_files(project) {
+        let (mtime, len) = match fs::metadata(&p) {
+            Ok(m) => (
+                m.modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0),
+                m.len(),
+            ),
+            Err(_) => (0, 0),
+        };
+        fp.push_str(&format!("{}:{}:{};", p.display(), mtime, len));
+    }
+    fp
+}
+
+fn discover_context_files(project: &Path) -> String {
     let mut out = String::new();
-    for (p, text) in found {
-        out.push_str(&format!("\n### {}\n{}\n", p.display(), text));
+    for p in instruction_files(project) {
+        if let Ok(text) = fs::read_to_string(&p) {
+            let text = text.trim();
+            if !text.is_empty() {
+                out.push_str(&format!("\n### {}\n{}\n", p.display(), text));
+            }
+        }
     }
     out
 }

@@ -29,7 +29,7 @@ pub struct Host {
     pub lsp: Arc<lsp::LspManager>,
     /// Cached layered base prompt (core/global/project/skills/env);
     /// repo map is appended fresh on every `system_prompt()` call.
-    system_prompt_cache: std::cell::RefCell<Option<String>>,
+    system_prompt_cache: std::cell::RefCell<Option<(String, String)>>,
 }
 
 pub fn bundled_bin_dirs() -> Vec<PathBuf> {
@@ -129,13 +129,19 @@ impl Host {
     /// for provider prompt caching); call `invalidate_system_prompt`
     /// after project/skills/settings changes. Repo map stays fresh.
     pub fn system_prompt(&self) -> String {
+        // Fingerprint detects AGENTS.md edits between runs (stat only);
+        // skills signature covers reloads not triggered via load_project.
+        let mut fp = prompt::instructions_fingerprint(&self.ctx.cwd);
+        for s in &self.skills {
+            fp.push_str(&format!("{}@{};", s.name, s.path.display()));
+        }
         let base = {
             let mut cache = self.system_prompt_cache.borrow_mut();
             match &*cache {
-                Some(c) => c.clone(),
-                None => {
-                    let built = prompt::build_system_prompt(&self.ctx.cwd, &self.paths.root, &self.skills);
-                    *cache = Some(built.clone());
+                Some((cf, c)) if *cf == fp => c.clone(),
+                _ => {
+                    let built = prompt::build_system_prompt(&self.ctx.cwd, &self.skills);
+                    *cache = Some((fp, built.clone()));
                     built
                 }
             }
@@ -206,7 +212,7 @@ mod tests {
 
     #[test]
     fn prompt_contains_core_rules() {
-        let p = prompt::build_system_prompt(Path::new("/tmp"), Path::new("/tmp/.rambo-nohome"), &[]);
+        let p = prompt::build_system_prompt(Path::new("/tmp"), &[]);
         assert!(p.contains("500 lines"));
         assert!(p.contains("/tmp/"));
         assert!(p.contains("install_tool"));
@@ -219,24 +225,27 @@ mod tests {
     }
 
     #[test]
-    fn prompt_layers_global_before_project_and_env_last() {
+    fn prompt_layers_project_before_env_and_first_name_wins() {
         let base = std::env::temp_dir().join(format!("rambo-prompt-layers-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let home = base.join("home");
         let proj = base.join("proj");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::create_dir_all(&proj).unwrap();
-        std::fs::write(home.join("AGENTS.md"), "GLOBAL_RULE_X").unwrap();
+        std::fs::create_dir_all(proj.join("sub")).unwrap();
         std::fs::write(proj.join("AGENTS.md"), "PROJECT_RULE_Y").unwrap();
         std::fs::write(proj.join("CLAUDE.md"), "CLAUDE_SHOULD_NOT_APPEAR").unwrap();
-        let p = prompt::build_system_prompt(&proj, &home, &[]);
-        assert!(p.contains("GLOBAL_RULE_X"));
+        std::fs::write(proj.join("sub/AGENTS.md"), "SUB_RULE_Z").unwrap();
+        let p = prompt::build_system_prompt(&proj, &[]);
         assert!(p.contains("PROJECT_RULE_Y"));
         assert!(!p.contains("CLAUDE_SHOULD_NOT_APPEAR"));
-        let g = p.find("GLOBAL_RULE_X").unwrap();
+        // Nested subdir files are injected at tool time, not in the base prompt.
+        assert!(!p.contains("SUB_RULE_Z"));
         let pr = p.find("PROJECT_RULE_Y").unwrap();
         let env = p.find("## Environment").unwrap();
-        assert!(g < pr && pr < env, "layer order wrong: global@{g} project@{pr} env@{env}");
+        assert!(pr < env, "project must precede env: project@{pr} env@{env}");
+        // Fingerprint changes when the project file is edited.
+        let fp1 = prompt::instructions_fingerprint(&proj);
+        std::fs::write(proj.join("AGENTS.md"), "PROJECT_RULE_Y_LONGER").unwrap();
+        let fp2 = prompt::instructions_fingerprint(&proj);
+        assert_ne!(fp1, fp2);
         let _ = std::fs::remove_dir_all(&base);
     }
 

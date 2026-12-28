@@ -404,7 +404,7 @@ impl RamboApp {
                 let est = (prompt.len() + 3) / 4;
                 div().flex().flex_col().gap_1()
                     .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                        "~{est} tokens (chars/4) · {} chars · layers: core → global (~/.rambo/AGENTS.md) → project → skills → environment → repo map",
+                        "~{est} tokens (chars/4) · {} chars · layers: core → project (AGENTS.md) → skills → environment → repo map",
                         prompt.len()
                     )))
                     .child(

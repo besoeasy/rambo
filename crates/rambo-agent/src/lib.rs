@@ -4,7 +4,7 @@
 
 use rambo_ai::{AiError, AiEvent, CompletionRequest, Message, Provider, ToolCall, ToolDef, Usage};
 use serde_json::Value;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
@@ -157,6 +157,9 @@ pub struct Agent {
     pub max_verify_rounds: usize,
     steering: VecDeque<String>,
     follow_up: VecDeque<String>,
+    /// Subdirectories whose AGENTS.md was already injected into a tool
+    /// result this run (nested project instructions, once per dir).
+    injected_agents: HashSet<PathBuf>,
 }
 
 impl Agent {
@@ -174,6 +177,7 @@ impl Agent {
             max_verify_rounds: 2,
             steering: VecDeque::new(),
             follow_up: VecDeque::new(),
+            injected_agents: HashSet::new(),
         }
     }
 
@@ -337,7 +341,11 @@ impl Agent {
                     .collect();
                 futures_util::future::join_all(futs).await
             };
-            for (c, res) in results {
+            for (c, mut res) in results {
+                let hint = self.nested_agents_hint(&c.arguments, ctx);
+                if !hint.is_empty() {
+                    res.content.push_str(&hint);
+                }
                 let tool_msg = Message::Tool {
                     tool_call_id: c.id.clone(),
                     name: c.name.clone(),
@@ -362,6 +370,47 @@ impl Agent {
 }
 
 impl Agent {
+    /// AGENTS.md files in subdirectories between the project root and a
+    /// tool call's path, injected into the tool result once per dir per
+    /// run (root-level files are already in the system prompt).
+    fn nested_agents_hint(&mut self, args: &Value, ctx: &ToolContext) -> String {
+        let Some(raw) = args.get("path").and_then(Value::as_str) else {
+            return String::new();
+        };
+        let resolved = if Path::new(raw).is_absolute() {
+            PathBuf::from(raw)
+        } else {
+            ctx.workspace.join(raw)
+        };
+        let mut dir_opt = if resolved.is_dir() {
+            Some(resolved.clone())
+        } else {
+            resolved.parent().map(|p| p.to_path_buf())
+        };
+        let mut found: Vec<(PathBuf, String)> = Vec::new();
+        while let Some(dir) = dir_opt {
+            if dir == ctx.workspace || !dir.starts_with(&ctx.workspace) {
+                break;
+            }
+            if !self.injected_agents.contains(&dir) {
+                self.injected_agents.insert(dir.clone());
+                if let Ok(text) = std::fs::read_to_string(dir.join("AGENTS.md")) {
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        found.push((dir.join("AGENTS.md"), text.chars().take(8000).collect()));
+                    }
+                }
+            }
+            dir_opt = dir.parent().map(|p| p.to_path_buf());
+        }
+        found.reverse();
+        let mut hint = String::new();
+        for (p, text) in found {
+            hint.push_str(&format!("\n\n[AGENTS.md: {}]\n{}", p.display(), text));
+        }
+        hint
+    }
+
     fn drain_steering(&mut self, rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<String>>) {
         if let Some(rx) = rx {
             while let Ok(text) = rx.try_recv() {
@@ -685,5 +734,39 @@ mod tests {
             other => panic!("expected follow-up user message, got {other:?}"),
         }
         assert_eq!(agent.messages.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn nested_agents_md_injected_into_tool_result_once() {
+        let base = std::env::temp_dir().join(format!("rambo-nested-agents-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("sub/AGENTS.md"), "SUB_RULE_Z").unwrap();
+        let provider = Arc::new(FakeProvider {
+            script: std::sync::Mutex::new(VecDeque::from(vec![
+                vec![
+                    AiEvent::ToolCall(ToolCall {
+                        id: "c1".into(),
+                        name: "echo".into(),
+                        arguments: serde_json::json!({"path": "sub/file.txt", "text": "pong"}),
+                    }),
+                    AiEvent::Done { usage: Usage::default(), stop_reason: "tool_calls".into() },
+                ],
+                vec![
+                    AiEvent::TextDelta("done".into()),
+                    AiEvent::Done { usage: Usage::default(), stop_reason: "stop".into() },
+                ],
+            ])),
+        });
+        let mut agent = Agent::new(provider, "mock", "sys").with_tools(vec![Arc::new(EchoTool)]);
+        let out = agent.run("go", &ToolContext::new(&base), None).await.unwrap();
+        assert_eq!(out, "done");
+        let tool_content = agent.messages.iter().find_map(|m| match m {
+            Message::Tool { content, .. } => Some(content.clone()),
+            _ => None,
+        });
+        let content = tool_content.expect("tool result present");
+        assert!(content.contains("SUB_RULE_Z"), "nested AGENTS.md not injected: {content}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

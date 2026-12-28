@@ -298,15 +298,17 @@ Shipped:
   token-verified release, dead-pid/120 s stale stealing) and release
   only after a 5-second minimum hold.
 - Layered prompt assembly (P0/P1): stable builtin core with explicit
-  precedence (harness safety > current request > project > global >
-  defaults) → global `~/.rambo/AGENTS.md` → project `AGENTS.md` chain
-  (first-name-wins per dir, nearest last) → skills → volatile
+  precedence (harness safety > current request > project >
+  defaults) → project `AGENTS.md` chain (first-name-wins per dir,
+  nearest last, **no global layer by design**) → skills → volatile
   `<env>` block (date/project/git/podman) last for prefix-cache
-  stability. Base prompt cached per session (invalidated on project /
-  settings change; repo map stays fresh), viewable in Settings'
+  stability. Nested subdir `AGENTS.md` files are injected into tool
+  results once per dir per run. Base prompt cached per session keyed
+  by an instruction-file fingerprint (path+mtime+len, so edits are
+  picked up next run; repo map stays fresh), viewable in Settings'
   prompt inspector with token estimate. Remaining: `instructions`
-  globs in settings, nested-`AGENTS.md` mid-session discovery,
-  point-of-use tool-result hints, model capability profiles.
+  globs in settings, point-of-use tool-result hints, model
+  capability profiles.
 
 Remaining (next steps):
 
