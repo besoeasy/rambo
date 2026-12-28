@@ -1,7 +1,8 @@
 use crate::RamboApp;
+use crate::terminal::cell_size;
 use crate::theme::*;
 use gpui::prelude::*;
-use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedString, div, px, rgb};
+use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedString, Window, div, px, rgb};
 
 impl RamboApp {
     pub(crate) fn render_files(&mut self, cx: &mut Context<Self>) -> Div {
@@ -128,10 +129,25 @@ impl RamboApp {
             )
     }
 
-    pub(crate) fn render_terminal(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let shell = self.terminal.as_ref().map(|t| t.shell.clone()).unwrap_or_else(|| "no shell".into());
         let out = self.terminal_text.clone();
         let out_for_attach = out.clone();
+        // Resize PTY + VT grid to the actual terminal area (on change only).
+        {
+            let (cw, ch) = cell_size(window);
+            let vp = window.viewport_size();
+            let avail_w = (f32::from(vp.width) - 56. - 32.).max(160.);
+            let avail_h = (f32::from(vp.height) - 170.).max(120.);
+            let cols = ((avail_w / cw) as usize).clamp(20, 400);
+            let rows = ((avail_h / ch) as usize).clamp(5, 200);
+            if self.term_size != Some((cols, rows)) {
+                self.term_size = Some((cols, rows));
+                if let Some(t) = &self.terminal {
+                    t.resize(cols, rows);
+                }
+            }
+        }
         div().flex().flex_col().gap_2().p_2().flex_1().h_full()
             .child(div().flex().flex_row().gap_2().items_center()
                 .child(label("TERMINAL", ACCENT))
@@ -147,7 +163,7 @@ impl RamboApp {
                         cx.notify();
                     }))))
             .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                .child(lines(&tail_lines(&out, 500), 500)))
+                .child(div().flex().flex_col().children(self.vt_rows.iter().map(vt_line))))
             .child(
                 div()
                     .id("terminal-input")

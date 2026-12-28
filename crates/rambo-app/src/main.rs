@@ -21,7 +21,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use terminal::{PtySession, sanitize_terminal, spawn_shell};
+use terminal::{PtySession, VtRow, plain_text, snapshot_rows, spawn_shell};
 use actions::{list_project_files, transcript_from_session};
 use tokio::sync::mpsc;
 
@@ -121,7 +121,8 @@ pub struct RamboApp {
     /// Expanded tool-call card ids in the transcript.
     pub expanded_tools: HashSet<String>,
     pub terminal: Option<PtySession>,
-    pub terminal_output: Arc<Mutex<String>>,
+    pub vt_rows: Vec<VtRow>,
+    pub term_size: Option<(usize, usize)>,
     pub terminal_text: String,
     pub terminal_input: String,
     pub terminal_focus: FocusHandle,
@@ -188,12 +189,9 @@ impl RamboApp {
         let transcript = transcript_from_session(&session);
         let (usage_total, last_input_tokens) = actions::usage_totals(&session);
 
-        let (terminal, terminal_output) = match spawn_shell(&project) {
-            Ok(t) => {
-                let out = t.output.clone();
-                (Some(t), out)
-            }
-            Err(_) => (None, Arc::new(Mutex::new(String::new()))),
+        let terminal = match spawn_shell(&project) {
+            Ok(t) => Some(t),
+            Err(_) => None,
         };
         let files = list_project_files(&project);
         let snapshots = SnapshotStore::new(&host.paths.root, &project);
@@ -254,7 +252,8 @@ impl RamboApp {
             show_sessions: false,
             expanded_tools: HashSet::new(),
             terminal,
-            terminal_output,
+            vt_rows: Vec::new(),
+            term_size: None,
             terminal_text: String::new(),
             terminal_input: String::new(),
             terminal_focus,
@@ -302,16 +301,20 @@ impl RamboApp {
             }
         })
         .detach();
-        // Terminal output poller.
-        let out = app.terminal_output.clone();
+        // Terminal grid poller: snapshots the VT grid of the *current*
+        // shell each tick (reads through `app`, so project switches to a
+        // fresh shell are picked up automatically).
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
-                let text = sanitize_terminal(&out.lock().unwrap().clone());
                 let _ = this.update(cx, |app, cx| {
-                    if app.terminal_text != text {
-                        app.terminal_text = text;
-                        cx.notify();
+                    if let Some(t) = &app.terminal {
+                        let rows = snapshot_rows(&t.vt);
+                        if app.vt_rows != rows {
+                            app.terminal_text = plain_text(&rows);
+                            app.vt_rows = rows;
+                            cx.notify();
+                        }
                     }
                 });
             }

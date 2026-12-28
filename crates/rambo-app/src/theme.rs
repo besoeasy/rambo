@@ -120,6 +120,40 @@ pub(crate) fn cursor_text(text: &str, cursor: usize) -> String {
     format!("{}▌{}", &text[..c], &text[c..])
 }
 
+/// One terminal grid row as monospace StyledText runs.
+pub(crate) fn vt_line(row: &crate::terminal::VtRow) -> Div {
+    let mut text = String::new();
+    let mut ranges = Vec::new();
+    for run in &row.runs {
+        let start = text.len();
+        text.push_str(&run.text);
+        ranges.push((
+            start..text.len(),
+            gpui::HighlightStyle {
+                color: Some(rgb(run.fg).into()),
+                background_color: run.bg.map(|c| rgb(c).into()),
+                font_style: if run.italic { Some(gpui::FontStyle::Italic) } else { None },
+                font_weight: if run.bold { Some(gpui::FontWeight::BOLD) } else { None },
+                underline: if run.underline {
+                    Some(gpui::UnderlineStyle { thickness: px(1.), color: None, wavy: false })
+                } else {
+                    None
+                },
+                ..Default::default()
+            },
+        ));
+    }
+    if text.is_empty() {
+        text.push(' ');
+    }
+    let mut style = gpui::TextStyle::default();
+    style.font_family = "monospace".into();
+    style.color = rgb(TEXT).into();
+    style.font_size = px(13.).into();
+    style.white_space = gpui::WhiteSpace::Nowrap;
+    div().child(gpui::StyledText::new(text).with_default_highlights(&style, ranges))
+}
+
 pub(crate) fn label(text: &'static str, color: u32) -> Div {
     div()
         .text_color(rgb(color))

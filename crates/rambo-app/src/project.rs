@@ -287,8 +287,9 @@ impl RamboApp {
         self.snapshots = SnapshotStore::new(&root, &project);
         self.snapshot_count = self.snapshots.list().len();
         if let Ok(t) = spawn_shell(&project) {
-            self.terminal_output = t.output.clone();
             self.terminal = Some(t);
+            self.vt_rows.clear();
+            self.term_size = None;
             self.terminal_text.clear();
         }
         self.editor_content.clear();

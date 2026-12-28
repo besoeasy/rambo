@@ -202,8 +202,6 @@ impl RamboApp {
     }
 
     fn render_review_terminal(&mut self, cx: &mut Context<Self>) -> Div {
-        let out = self.terminal_text.clone();
-        let tail = tail_lines(&out, 200);
         div().flex().flex_col().gap_2().p_2().flex_1().h_full()
             .child(
                 div().flex().flex_row().gap_2().items_center()
@@ -216,7 +214,7 @@ impl RamboApp {
             )
             .child(
                 div().id("rev-term-scroll").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                    .child(lines(&tail, 200)),
+                    .child(div().flex().flex_col().children(self.vt_rows.iter().map(vt_line))),
             )
             .child(div().text_color(rgb(MUTED)).child("Live output from the project shell. Full terminal with input is its own page (rail: Terminal)."))
     }
