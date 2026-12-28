@@ -1,4 +1,5 @@
 use crate::icons::*;
+use crate::palette::*;
 use crate::theme::*;
 use crate::{Item, Page, RamboApp, ReviewTab, SendMode};
 use gpui::prelude::*;
@@ -350,26 +351,8 @@ impl RamboApp {
             }
             let badge = page == Page::Changes && dirty;
             rail = rail.child(
-                rail_btn(id, data, label, self.page == page, badge).on_click(cx.listener(move |this, _, window, cx| {
-                    this.page = page;
-                    if page == Page::Changes {
-                        this.refresh_changes();
-                    }
-                    if page == Page::Tools {
-                        this.host.rescan_inventory();
-                    }
-                    match page {
-                        Page::Chat => {
-                            use gpui::Focusable as _;
-                            let h = this.chat_state.read(cx).focus_handle(cx).clone();
-                            window.focus(&h, cx);
-                        }
-                        Page::Files => window.focus(&this.editor_focus, cx),
-                        Page::Terminal => window.focus(&this.terminal_focus, cx),
-                        _ => {}
-                    }
-                    cx.notify();
-                })),
+                rail_btn(id, data, label, self.page == page, badge)
+                    .on_click(cx.listener(move |this, _, window, cx| this.goto_page(page, window, cx))),
             );
         }
         rail
@@ -412,7 +395,8 @@ fn manager(this: &mut RamboApp, window: &mut Window, cx: &mut Context<RamboApp>)
         Page::Tools => this.render_tools(cx),
         Page::Settings => this.render_settings(window, cx),
     };
-    div()
+    let mut outer = div()
+        .relative()
         .flex()
         .flex_row()
         .size_full()
@@ -421,4 +405,28 @@ fn manager(this: &mut RamboApp, window: &mut Window, cx: &mut Context<RamboApp>)
         .text_sm()
         .child(rail)
         .child(content)
+        .on_action(cx.listener(|this, _: &SwitchChat, window, cx| this.goto_page(Page::Chat, window, cx)))
+        .on_action(cx.listener(|this, _: &SwitchFiles, window, cx| this.goto_page(Page::Files, window, cx)))
+        .on_action(cx.listener(|this, _: &SwitchTerminal, window, cx| this.goto_page(Page::Terminal, window, cx)))
+        .on_action(cx.listener(|this, _: &SwitchChanges, window, cx| this.goto_page(Page::Changes, window, cx)))
+        .on_action(cx.listener(|this, _: &SwitchSystem, window, cx| this.goto_page(Page::System, window, cx)))
+        .on_action(cx.listener(|this, _: &SwitchTools, window, cx| this.goto_page(Page::Tools, window, cx)))
+        .on_action(cx.listener(|this, _: &SwitchSettings, window, cx| this.goto_page(Page::Settings, window, cx)))
+        .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(false, window, cx)))
+        .on_action(cx.listener(|this, _: &OpenFilesPalette, window, cx| this.open_palette(true, window, cx)))
+        .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| this.close_overlay(window, cx)));
+    if this.show_palette {
+        outer = outer.child(
+            div()
+                .absolute()
+                .top(px(64.))
+                .left(px(0.))
+                .right(px(0.))
+                .flex()
+                .flex_row()
+                .justify_center()
+                .child(this.render_palette(cx)),
+        );
+    }
+    outer
 }

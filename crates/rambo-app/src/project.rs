@@ -329,6 +329,7 @@ impl RamboApp {
             self.terminal = Some(t);
             self.vt_rows.clear();
             self.term_size = None;
+            self.term_sel = None;
             self.terminal_text.clear();
         }
         self.editor_content.clear();

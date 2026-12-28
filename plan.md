@@ -320,12 +320,14 @@ Shipped:
 
 Remaining (next steps):
 
-- Evaluate `gpui-component` 1.1.0 for real inputs/text editing, dialogs,
-  scrollbars — spike done 2026-12-28 (see shipped below); inputs/dialogs
-  adoption still open.
-- Keyboard page jumps (`Ctrl+1…7`, `Ctrl+K` palette) and focus handling.
+- Evaluate remaining gpui-component pieces (dialogs, scrollbars for
+  other inputs); composer Textarea and Markdown already adopted.
 - Reasoning/approval composer pills (approval maps to permission rules;
   reasoning needs a settings field), per-hunk accept/reject in Review.
+- Sprint 2 keyboard layer DONE 2026-12-28: Ctrl+1…7 page jumps, Ctrl+K
+  command palette (pages/files/sessions/actions), Ctrl+P file palette,
+  Esc overlay close/abort; terminal click-focus, scrollback (display
+  offset), mouse drag selection + Ctrl+Shift+C copy.
 
 ---
 

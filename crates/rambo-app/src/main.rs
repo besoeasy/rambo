@@ -2,6 +2,7 @@ mod actions;
 mod gates;
 mod highlight;
 mod icons;
+mod palette;
 mod panes;
 mod project;
 mod render;
@@ -10,7 +11,8 @@ mod theme;
 mod workspace;
 
 use gates::{InstallGateTool, InstallPrompt, PermissionPrompt, PermissionTool};
-use gpui::{App, AppContext, Bounds, Context, FocusHandle, Window, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, Bounds, Context, FocusHandle, KeyBinding, Window, WindowBounds, WindowOptions, px, size};
+use palette::{CloseOverlay, OpenFilesPalette, OpenPalette, SwitchChanges, SwitchChat, SwitchFiles, SwitchSettings, SwitchSystem, SwitchTerminal, SwitchTools};
 use gpui_platform::application;
 use rambo_agent::{Agent, AgentEvent, Tool};
 use rambo_ai::{OpenAiProvider, Provider, Usage};
@@ -21,7 +23,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use terminal::{PtySession, VtRow, plain_text, snapshot_rows, spawn_shell};
+use terminal::{CellPos, PtySession, TermSelection, VtRow, plain_text, snapshot_rows_sel, spawn_shell};
 use actions::{list_project_files, transcript_from_session};
 use tokio::sync::mpsc;
 
@@ -123,6 +125,9 @@ pub struct RamboApp {
     pub terminal: Option<PtySession>,
     pub vt_rows: Vec<VtRow>,
     pub term_size: Option<(usize, usize)>,
+    /// Measured monospace cell (width, height) and mouse selection.
+    pub term_metrics: (f32, f32),
+    pub term_sel: Option<TermSelection>,
     pub terminal_text: String,
     pub terminal_input: String,
     pub terminal_focus: FocusHandle,
@@ -141,6 +146,12 @@ pub struct RamboApp {
     pub run_handle: Option<tokio::task::JoinHandle<()>>,
     pub send_mode: SendMode,
     pub show_prompt: bool,
+    pub show_palette: bool,
+    pub palette_query: String,
+    pub palette_cursor: usize,
+    pub palette_sel: usize,
+    pub palette_files_only: bool,
+    pub palette_focus: FocusHandle,
     pub usage_total: Usage,
     /// Prompt tokens of the most recent model request (context size),
     /// as opposed to usage_total which sums billed tokens over all turns.
@@ -161,6 +172,7 @@ impl RamboApp {
         let base_focus = cx.focus_handle();
         let key_focus = cx.focus_handle();
         let new_file_focus = cx.focus_handle();
+        let palette_focus = cx.focus_handle();
 
         let rules = host.settings.permissions.clone();
         let (perm_tx, mut perm_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
@@ -269,6 +281,8 @@ impl RamboApp {
             terminal,
             vt_rows: Vec::new(),
             term_size: None,
+            term_metrics: (7.8, 18.),
+            term_sel: None,
             terminal_text: String::new(),
             terminal_input: String::new(),
             terminal_focus,
@@ -286,6 +300,12 @@ impl RamboApp {
             run_handle: None,
             send_mode: SendMode::Steer,
             show_prompt: false,
+            show_palette: false,
+            palette_query: String::new(),
+            palette_cursor: 0,
+            palette_sel: 0,
+            palette_files_only: false,
+            palette_focus,
             usage_total,
             last_input_tokens,
         };
@@ -343,7 +363,7 @@ impl RamboApp {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
                 let _ = this.update(cx, |app, cx| {
                     if let Some(t) = &app.terminal {
-                        let rows = snapshot_rows(&t.vt);
+                        let rows = snapshot_rows_sel(&t.vt, app.term_sel);
                         if app.vt_rows != rows {
                             app.terminal_text = plain_text(&rows);
                             app.vt_rows = rows;
@@ -678,6 +698,18 @@ fn main() {
         // Match our dark palette: component theme defaults to light,
         // which made the composer render as a glaring white box.
         gpui_component::theme::Theme::change(gpui_component::theme::ThemeMode::Dark, None, cx);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-1", SwitchChat, None),
+            KeyBinding::new("ctrl-2", SwitchFiles, None),
+            KeyBinding::new("ctrl-3", SwitchTerminal, None),
+            KeyBinding::new("ctrl-4", SwitchChanges, None),
+            KeyBinding::new("ctrl-5", SwitchSystem, None),
+            KeyBinding::new("ctrl-6", SwitchTools, None),
+            KeyBinding::new("ctrl-7", SwitchSettings, None),
+            KeyBinding::new("ctrl-k", OpenPalette, None),
+            KeyBinding::new("ctrl-p", OpenFilesPalette, None),
+            KeyBinding::new("escape", CloseOverlay, None),
+        ]);
         let bounds = Bounds::centered(None, size(px(1460.), px(900.)), cx);
         cx.open_window(
             WindowOptions {

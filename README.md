@@ -79,6 +79,15 @@ For local Ollama: base URL `http://127.0.0.1:11434/v1`, any API key, model e.g.
 `qwen2.5-coder`. Env overrides: `RAMBO_BASE_URL`/`OPENAI_BASE_URL`,
 `RAMBO_API_KEY`/`OPENAI_API_KEY`, `RAMBO_HOME` (default `~/.rambo`).
 
+### Shortcuts
+
+- `Ctrl+K` — command palette (pages, sessions, files, actions)
+- `Ctrl+P` — file search palette
+- `Ctrl+1…7` — Chat, Files, Terminal, Changes, System, Tools, Settings
+- `Esc` — close palette / session picker; stop the running agent
+- Terminal: click grid to focus, scroll wheel for scrollback, drag to
+  select, `Ctrl+Shift+C` copies the selection
+
 ### Permissions (`~/.rambo/settings.json`)
 
 ```json

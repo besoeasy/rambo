@@ -1,5 +1,5 @@
 use crate::RamboApp;
-use crate::terminal::cell_size;
+use crate::terminal::{CellPos, cell_size};
 use crate::theme::*;
 use gpui::prelude::*;
 use gpui::{Context, Div, ElementId, InteractiveElement, MouseButton, SharedString, Window, div, px, rgb};
@@ -175,6 +175,7 @@ impl RamboApp {
         // Resize PTY + VT grid to the actual terminal area (on change only).
         {
             let (cw, ch) = cell_size(window);
+            self.term_metrics = (cw, ch);
             let vp = window.viewport_size();
             let avail_w = (f32::from(vp.width) - 56. - 32.).max(160.);
             let avail_h = (f32::from(vp.height) - 170.).max(120.);
@@ -188,7 +189,7 @@ impl RamboApp {
             }
         }
         div().flex().flex_col().gap_2().p_3().flex_1().h_full()
-            .child(div().flex().flex_row().gap_2().items_center()
+            .child(div().flex().flex_row().gap_2().items_center().h(px(28.))
                 .child(page_title("Terminal"))
                 .child(div().text_color(rgb(MUTED)).child(shell))
                 .child(btn("term-attach", "Attach output to chat", YELLOW)
@@ -205,8 +206,24 @@ impl RamboApp {
                         this.chat_state.update(cx, |state, cx| state.set_value(next, window, cx));
                         cx.notify();
                     }))))
-            .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                .child(div().flex().flex_col().children(self.vt_rows.iter().map(vt_line))))
+            .child(
+                div()
+                    .id("term-grid")
+                    .track_focus(&self.terminal_focus)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(DARK))
+                    .cursor_text()
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_term_mouse_down))
+                    .on_mouse_move(cx.listener(Self::on_term_mouse_move))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_term_mouse_up))
+                    .on_scroll_wheel(cx.listener(Self::on_term_scroll))
+                    .child(div().flex().flex_col().children(self.vt_rows.iter().map(vt_line))),
+            )
             .child(
                 div()
                     .id("terminal-input")
@@ -218,6 +235,98 @@ impl RamboApp {
                     .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if self.terminal_focus.is_focused(window) { ACCENT } else { BORDER }))
                     .child(format!("$ {}▌", self.terminal_input)),
             )
+    }
+
+    /// Re-snapshot the terminal grid with the current selection overlay.
+    fn term_refresh(&mut self) {
+        let vt = self.terminal.as_ref().map(|t| t.vt.clone());
+        if let Some(vt) = vt {
+            let rows = crate::terminal::snapshot_rows_sel(&vt, self.term_sel);
+            self.terminal_text = crate::terminal::plain_text(&rows);
+            self.vt_rows = rows;
+        }
+    }
+
+    /// Snap viewport back to the live row and refresh (on typing).
+    pub(crate) fn terminal_scroll_bottom(&mut self) {
+        if let Some(t) = &self.terminal {
+            if let Ok(mut st) = t.vt.lock() {
+                st.scroll_bottom();
+            }
+        }
+        self.term_refresh();
+    }
+
+    fn term_cell_at(&self, pos: gpui::Point<gpui::Pixels>) -> CellPos {
+        // Grid origin in window coords: rail 56 + page pad 12 + grid pad 8;
+        // header 28 + page pad 12 + gap 8 + grid pad 8.
+        let (cw, ch) = self.term_metrics;
+        let col = ((f32::from(pos.x) - 76.) / cw.max(1.)).max(0.) as usize;
+        let row = ((f32::from(pos.y) - 56.) / ch.max(1.)).max(0.) as usize;
+        let max_row = self.vt_rows.len().saturating_sub(1);
+        CellPos { row: row.min(max_row), col }
+    }
+
+    pub(crate) fn on_term_scroll(
+        &mut self,
+        ev: &gpui::ScrollEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lines = match ev.delta {
+            gpui::ScrollDelta::Lines(p) => p.y,
+            gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / self.term_metrics.1.max(1.),
+        };
+        let n = lines.round() as i32;
+        if n == 0 {
+            return;
+        }
+        if let Some(t) = &self.terminal {
+            if let Ok(mut st) = t.vt.lock() {
+                st.scroll(n);
+            }
+        }
+        self.term_refresh();
+        cx.notify();
+    }
+
+    pub(crate) fn on_term_mouse_down(
+        &mut self,
+        ev: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.terminal_focus, cx);
+        let cell = self.term_cell_at(ev.position);
+        self.term_sel = Some(crate::terminal::TermSelection { anchor: cell, end: cell });
+        self.term_refresh();
+        cx.notify();
+    }
+
+    pub(crate) fn on_term_mouse_move(
+        &mut self,
+        ev: &gpui::MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let Some(sel) = self.term_sel else { return };
+        let cell = self.term_cell_at(ev.position);
+        if cell != sel.end {
+            self.term_sel = Some(crate::terminal::TermSelection { anchor: sel.anchor, end: cell });
+            self.term_refresh();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn on_term_mouse_up(
+        &mut self,
+        _ev: &gpui::MouseUpEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
     }
 
     pub(crate) fn render_changes(&mut self, cx: &mut Context<Self>) -> Div {

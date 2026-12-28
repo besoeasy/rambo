@@ -182,6 +182,24 @@ impl RamboApp {
         let ks = &ev.keystroke;
         let key: &str = &ks.key;
         let word = ks.modifiers.control || ks.modifiers.alt;
+        // Ctrl+Shift+C copies the mouse selection.
+        if ks.modifiers.control && ks.modifiers.shift && key.eq_ignore_ascii_case("c") {
+            if let Some(sel) = self.term_sel {
+                let text = crate::terminal::selected_text(&self.vt_rows, sel);
+                if !text.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.status = "Copied terminal selection".into();
+                }
+            }
+            cx.notify();
+            return;
+        }
+        // Any other key means the user is at the prompt: snap to live
+        // output and drop the selection.
+        if self.term_sel.is_some() {
+            self.term_sel = None;
+        }
+        self.terminal_scroll_bottom();
         match key {
             "enter" => {
                 // Characters were already sent to the shell as typed (the
@@ -323,7 +341,7 @@ fn move_line(text: &str, cursor: usize, down: bool) -> usize {
     idx
 }
 
-fn insert_at(text: &mut String, cursor: &mut usize, s: &str) {
+pub(crate) fn insert_at(text: &mut String, cursor: &mut usize, s: &str) {
     clamp_cursor(text, cursor);
     text.insert_str(*cursor, s);
     *cursor += s.len();
@@ -451,7 +469,7 @@ fn apply_edit(
     }
 }
 
-fn key_edit(text: &mut String, cursor: &mut usize, ev: &KeyDownEvent, multiline: bool) -> bool {
+pub(crate) fn key_edit(text: &mut String, cursor: &mut usize, ev: &KeyDownEvent, multiline: bool) -> bool {
     let ks = &ev.keystroke;
     let insert_owned: Option<String> = if ks.modifiers.control || ks.modifiers.alt {
         None
@@ -476,7 +494,7 @@ fn key_edit(text: &mut String, cursor: &mut usize, ev: &KeyDownEvent, multiline:
     )
 }
 
-fn paste_from_clipboard(cx: &mut Context<RamboApp>) -> Option<String> {
+pub(crate) fn paste_from_clipboard(cx: &mut Context<RamboApp>) -> Option<String> {
     cx.read_from_clipboard().and_then(|item| item.text())
 }
 

@@ -5,6 +5,7 @@
 //! work through the real emulator; `portable-pty` still owns the PTY.
 
 use alacritty_terminal::event::VoidListener;
+use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Term};
@@ -16,8 +17,63 @@ use std::sync::{Arc, Mutex};
 
 pub const TERM_BG: u32 = 0x0d1015;
 pub const TERM_FG: u32 = 0xc8d0dc;
+pub const TERM_SEL_BG: u32 = 0x27364f;
 const INITIAL_COLS: usize = 120;
 const INITIAL_ROWS: usize = 30;
+
+/// A grid cell coordinate in the terminal viewport (0-based).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellPos {
+    pub row: usize,
+    pub col: usize,
+}
+
+/// Mouse selection anchor/end in viewport cells (order-independent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TermSelection {
+    pub anchor: CellPos,
+    pub end: CellPos,
+}
+
+impl TermSelection {
+    fn normalized(&self) -> (CellPos, CellPos) {
+        let (a, b) = (self.anchor, self.end);
+        if (a.row, a.col) <= (b.row, b.col) {
+            (a, b)
+        } else {
+            (b, a)
+        }
+    }
+
+    fn contains(&self, row: usize, col: usize) -> bool {
+        let (a, b) = self.normalized();
+        (row, col) >= (a.row, a.col) && (row, col) <= (b.row, b.col)
+    }
+}
+
+/// Text for a selection from rendered rows (columns are cell indices;
+/// trailing spaces per row are trimmed, newline between rows).
+pub fn selected_text(rows: &[VtRow], sel: TermSelection) -> String {
+    let (a, b) = sel.normalized();
+    let mut out = String::new();
+    for row in a.row..=b.row.min(rows.len().saturating_sub(1)) {
+        let Some(vt_row) = rows.get(row) else { break };
+        let chars: Vec<char> = vt_row.runs.iter().flat_map(|r| r.text.chars()).collect();
+        let start = if row == a.row { a.col } else { 0 };
+        let end = if row == b.row { (b.col + 1).min(chars.len()) } else { chars.len() };
+        if start < end {
+            let mut line: String = chars[start..end].iter().collect();
+            while line.ends_with(' ') {
+                line.pop();
+            }
+            out.push_str(&line);
+        }
+        if row != b.row {
+            out.push('\n');
+        }
+    }
+    out
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VtRun {
@@ -74,7 +130,20 @@ impl VtState {
         self.term.resize(TermSize { cols, rows });
     }
 
+    /// Scrollback: positive `delta` moves the view up into history.
+    pub fn scroll(&mut self, delta: i32) {
+        self.term.scroll_display(Scroll::Delta(delta));
+    }
+
+    pub fn scroll_bottom(&mut self) {
+        self.term.scroll_display(Scroll::Bottom);
+    }
+
     fn snapshot(&self) -> Vec<VtRow> {
+        self.snapshot_with(None)
+    }
+
+    fn snapshot_with(&self, selection: Option<TermSelection>) -> Vec<VtRow> {
         let content = self.term.renderable_content();
         let colors = content.colors;
         let cursor_point = content.cursor.point;
@@ -105,6 +174,12 @@ impl VtState {
             if !cursor_hidden && indexed.point == cursor_point {
                 std::mem::swap(&mut fg, &mut bg);
             }
+            if let Some(sel) = selection {
+                let row_idx = rows.len() - 1;
+                if sel.contains(row_idx, indexed.point.column.0) {
+                    bg = TERM_SEL_BG;
+                }
+            }
             let bold = cell.flags.intersects(Flags::BOLD);
             let italic = cell.flags.intersects(Flags::ITALIC);
             let underline = cell.flags.intersects(Flags::ALL_UNDERLINES);
@@ -131,6 +206,11 @@ impl VtState {
 /// Snapshot the visible grid (cloned, cheap enough at poll cadence).
 pub fn snapshot_rows(vt: &Arc<Mutex<VtState>>) -> Vec<VtRow> {
     vt.lock().unwrap().snapshot()
+}
+
+/// Snapshot with a selection overlay (copies via `selected_text`).
+pub fn snapshot_rows_sel(vt: &Arc<Mutex<VtState>>, sel: Option<TermSelection>) -> Vec<VtRow> {
+    vt.lock().unwrap().snapshot_with(sel)
 }
 
 /// Plain-text rendering of snapshot rows (for attach-to-chat etc.).
@@ -336,5 +416,17 @@ mod tests {
         vt.resize(10, 2);
         let rows = vt.snapshot();
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn selection_text_spans_rows() {
+        let mut vt = VtState::new(20, 5);
+        vt.feed(b"hello\r\nworld\r\n");
+        let rows = vt.snapshot();
+        let sel = TermSelection {
+            anchor: CellPos { row: 0, col: 1 },
+            end: CellPos { row: 1, col: 2 },
+        };
+        assert_eq!(selected_text(&rows, sel), "ello\nwor");
     }
 }
