@@ -104,6 +104,10 @@ pub struct RamboApp {
     pub editor_path: Option<PathBuf>,
     pub editor_dirty: bool,
     pub editor_focus: FocusHandle,
+    pub show_new_file: bool,
+    pub new_file_input: String,
+    pub new_file_cursor: usize,
+    pub new_file_focus: FocusHandle,
     pub files: Vec<String>,
     pub page: Page,
     /// Chat-page right split pane (Review/Terminal), collapsible.
@@ -152,6 +156,7 @@ impl RamboApp {
         let model_focus = cx.focus_handle();
         let base_focus = cx.focus_handle();
         let key_focus = cx.focus_handle();
+        let new_file_focus = cx.focus_handle();
 
         let rules = host.settings.permissions.clone();
         let (perm_tx, mut perm_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
@@ -226,6 +231,10 @@ impl RamboApp {
             editor_path: None,
             editor_dirty: false,
             editor_focus,
+            show_new_file: false,
+            new_file_input: String::new(),
+            new_file_cursor: 0,
+            new_file_focus,
             files,
             page: Page::Chat,
             review_open: true,

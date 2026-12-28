@@ -11,7 +11,7 @@ use gpui::Context;
 use rambo_host::snapshots::SnapshotStore;
 use rambo_host::{default_project, ensure_project};
 use rambo_session::{Session, list_sessions, session_dir};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 /// Open the newest session of `project`, creating one under it if none
@@ -66,6 +66,45 @@ pub(crate) fn changed_files(project: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Validate a user-typed new-file path: non-empty, relative, and
+/// strictly inside the project (no `..`/root components).
+fn validate_new_rel(raw: &str) -> Result<PathBuf, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("enter a file path".into());
+    }
+    let rel = Path::new(raw);
+    if rel.is_absolute() {
+        return Err("use a relative path inside the project".into());
+    }
+    for c in rel.components() {
+        if matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
+            return Err("use a relative path inside the project".into());
+        }
+    }
+    if rel.file_name().is_none() {
+        return Err("path needs a file name".into());
+    }
+    Ok(rel.to_path_buf())
+}
+
+/// Create a new empty file under `project` (parents created) after
+/// taking its edit mark. Errors with `exists:<rel>` when the file is
+/// already there — never truncates an existing file.
+pub(crate) fn create_new_file(home: &Path, project: &Path, rel_raw: &str) -> Result<PathBuf, String> {
+    let rel = validate_new_rel(rel_raw)?;
+    let full = project.join(&rel);
+    if full.exists() {
+        return Err(format!("exists:{}", rel.display()));
+    }
+    if let Some(parent) = full.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+    }
+    let _mark = rambo_tools::filelock::try_mark_file(home, &full)?;
+    std::fs::write(&full, "").map_err(|e| format!("create {}: {e}", full.display()))?;
+    Ok(full)
+}
+
 impl RamboApp {
     pub(crate) fn refresh_changes(&mut self) {
         self.snapshot_count = self.snapshots.list().len();
@@ -103,10 +142,47 @@ impl RamboApp {
             .unwrap_or_default();
         self.editor_content = content;
         self.editor_cursor = self.editor_content.len();
+        self.show_new_file = false;
         self.editor_path = Some(full);
         self.editor_dirty = false;
         self.page = Page::Files;
         self.status = format!("Opened {rel}");
+        cx.notify();
+    }
+
+    fn close_new_file(&mut self) {
+        self.show_new_file = false;
+        self.new_file_input.clear();
+        self.new_file_cursor = 0;
+    }
+
+    /// Create the file named in the New-file input and open it in the
+    /// editor; an existing path opens that file instead of truncating.
+    pub(crate) fn create_file(&mut self, cx: &mut Context<Self>) {
+        let raw = self.new_file_input.trim().to_string();
+        if raw.is_empty() {
+            return;
+        }
+        let result = create_new_file(&self.host.paths.root, &self.project, &raw);
+        let exists = matches!(&result, Err(e) if e.starts_with("exists:"));
+        match result {
+            Ok(full) => {
+                self.close_new_file();
+                self.editor_path = Some(full);
+                self.editor_content = String::new();
+                self.editor_cursor = 0;
+                self.editor_dirty = false;
+                self.status = format!("Created {raw}");
+                self.refresh_files();
+                self.refresh_changes();
+            }
+            Err(_) if exists => {
+                self.close_new_file();
+                self.open_file(&raw, cx);
+                return;
+            }
+            Err(e) => self.status = format!("Create failed: {e}"),
+        }
         cx.notify();
     }
 
@@ -230,5 +306,38 @@ impl RamboApp {
             return;
         }
         self.load_project(PathBuf::from(raw), cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{create_new_file, validate_new_rel};
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn validate_rejects_escapes() {
+        assert!(validate_new_rel("").is_err());
+        assert!(validate_new_rel("/etc/passwd").is_err());
+        assert!(validate_new_rel("../x.txt").is_err());
+        assert!(validate_new_rel("a/../../x.txt").is_err());
+        assert_eq!(validate_new_rel("a/b.txt").unwrap(), PathBuf::from("a/b.txt"));
+    }
+
+    #[test]
+    fn create_new_file_makes_nested_and_never_truncates() {
+        let base = std::env::temp_dir().join(format!("rambo-newfile-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let proj = base.join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        let full = create_new_file(&home, &proj, "sub/new.txt").unwrap();
+        assert!(full.is_file());
+        assert_eq!(fs::read_to_string(&full).unwrap(), "");
+        fs::write(&full, "sentinel").unwrap();
+        let err = create_new_file(&home, &proj, "sub/new.txt").unwrap_err();
+        assert!(err.starts_with("exists:"), "unexpected error: {err}");
+        assert_eq!(fs::read_to_string(&full).unwrap(), "sentinel");
+        let _ = fs::remove_dir_all(&base);
     }
 }

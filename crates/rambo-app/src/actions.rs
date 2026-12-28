@@ -146,6 +146,31 @@ impl RamboApp {
         cx.notify();
     }
 
+    pub fn on_new_file_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &ev.keystroke;
+        if is_paste(ks) {
+            if let Some(text) = paste_from_clipboard(cx) {
+                let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "");
+                insert_at(&mut self.new_file_input, &mut self.new_file_cursor, &text);
+            }
+            cx.notify();
+            return;
+        }
+        if ks.key == "enter" {
+            self.create_file(cx);
+            return;
+        }
+        if ks.key == "escape" {
+            self.show_new_file = false;
+            self.new_file_input.clear();
+            self.new_file_cursor = 0;
+            cx.notify();
+            return;
+        }
+        key_edit(&mut self.new_file_input, &mut self.new_file_cursor, ev, false);
+        cx.notify();
+    }
+
     pub fn on_editor_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if is_paste(ks) {

@@ -17,11 +17,44 @@ impl RamboApp {
                     .child(f),
             );
         }
-        div().flex().flex_col().gap_2().p_2().w(px(280.)).h_full().border_r_1().border_color(rgb(BORDER))
-            .child(div().flex().flex_row().gap_2()
+        let mut root = div().flex().flex_col().gap_2().p_2().w(px(280.)).h_full().border_r_1().border_color(rgb(BORDER))
+            .child(div().flex().flex_row().gap_2().items_center()
                 .child(label("FILES", ACCENT))
-                .child(div().text_color(rgb(MUTED)).child(format!("{} in {}", self.files.len(), self.project.display()))))
-            .child(div().id("scroll-list").flex().flex_col().flex_1().overflow_y_scroll().child(list))
+                .child(div().text_color(rgb(MUTED)).child(format!("{} in {}", self.files.len(), self.project.display())))
+                .child(div().flex_1())
+                .child(
+                    btn("new-file", "New file", ACCENT).on_click(cx.listener(|this, _, window, cx| {
+                        this.show_new_file = true;
+                        window.focus(&this.new_file_focus, cx);
+                        cx.notify();
+                    })),
+                ));
+        if self.show_new_file {
+            root = root.child(
+                div().flex().flex_row().gap_1().items_center()
+                    .child(
+                        div().id("new-file-input").track_focus(&self.new_file_focus)
+                            .on_key_down(cx.listener(Self::on_new_file_key))
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                window.focus(&this.new_file_focus, cx);
+                            }))
+                            .flex_1().px_1().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
+                            .child(if self.new_file_input.is_empty() {
+                                div().text_color(rgb(MUTED)).child("path/to/new-file.txt")
+                            } else {
+                                div().child(cursor_text(&self.new_file_input, self.new_file_cursor))
+                            }),
+                    )
+                    .child(btn("create-file-confirm", "Create", ACCENT).on_click(cx.listener(|this, _, _, cx| this.create_file(cx))))
+                    .child(btn("create-file-cancel", "Cancel", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                        this.show_new_file = false;
+                        this.new_file_input.clear();
+                        this.new_file_cursor = 0;
+                        cx.notify();
+                    }))),
+            );
+        }
+        root.child(div().id("scroll-list").flex().flex_col().flex_1().overflow_y_scroll().child(list))
     }
 
     pub(crate) fn render_editor(&mut self, cx: &mut Context<Self>) -> Div {
@@ -45,7 +78,11 @@ impl RamboApp {
                     }))
                     .flex_1().w_full().p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
                     .overflow_y_scroll()
-                    .child(lines(&cursor_text(&self.editor_content, self.editor_cursor), 600)),
+                    .child(if self.editor_path.is_none() && self.editor_content.is_empty() {
+                        lines("No file open\nPick a file on the left, or use New file to create one.", 10)
+                    } else {
+                        lines(&cursor_text(&self.editor_content, self.editor_cursor), 600)
+                    }),
             )
     }
 
