@@ -334,93 +334,262 @@ impl RamboApp {
         let model_focused = self.model_focus.is_focused(window);
         let base_focused = self.base_focus.is_focused(window);
         let key_focused = self.key_focus.is_focused(window);
-        let stats = format!(
-            "tools loaded: {}\nhost inventory: {}\nsnapshots: {}\ncontext (last request): {}\nbilled Σ in {} / Σ out {}\npermissions rules: {}\nstatus: {}",
-            self.tools.len(),
-            self.host.inventory.len(),
-            self.snapshot_count,
-            self.last_input_tokens,
-            self.usage_total.input_tokens,
-            self.usage_total.output_tokens,
-            self.host.settings.permissions.len(),
-            self.status
-        );
-        div().flex().flex_col().flex_1().h_full().child(
-            div().id("settings-page-scroll").flex().flex_col().gap_2().p_3().flex_1().overflow_y_scroll()
+        let field = |id: &'static str, focused: bool| {
+            div()
+                .id(id)
+                .w_full()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(rgb(DARK))
+                .border_1()
+                .border_color(rgb(if focused { ACCENT } else { BORDER }))
+                .text_sm()
+        };
+        let page_header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(BORDER))
             .child(page_title("Settings"))
-            .child(div().text_color(rgb(MUTED)).child(format!(
-                "Sessions live under their project ({}/sessions). Default project: {} — a session is never created without one.",
-                "~/.rambo", default_project().display()
-            )))
-            .child(label("PROJECT", MUTED).mt_2())
-            .child(
-                div().id("project-input").track_focus(&self.project_focus)
-                    .on_key_down(cx.listener(Self::on_project_key))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.project_focus, cx); }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if project_focused { ACCENT } else { BORDER })).w(px(520.))
-                    .child(cursor_text(&self.project_input, self.project_cursor)),
-            )
-            .child(
-                div().flex().flex_row().gap_1()
-                    .child(btn("browse-project", "Open folder…", ACCENT).on_click(cx.listener(|this, _, _, cx| this.browse_project(cx))))
-                    .child(btn("open-project", "Open typed path", PANEL2).on_click(cx.listener(|this, _, _, cx| this.open_project(cx)))),
-            )
-            .child(label("MODEL", MUTED).mt_2())
-            .child(
-                div().id("model-input").track_focus(&self.model_focus)
-                    .on_key_down(cx.listener(Self::on_model_key))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.model_focus, cx); }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if model_focused { ACCENT } else { BORDER })).w(px(520.))
-                    .child(cursor_text(&self.model_input, self.model_cursor)),
-            )
-            .child(label("BASE URL", MUTED))
-            .child(
-                div().id("base-input").track_focus(&self.base_focus)
-                    .on_key_down(cx.listener(Self::on_base_key))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.base_focus, cx); }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if base_focused { ACCENT } else { BORDER })).w(px(520.))
-                    .child(cursor_text(&self.base_input, self.base_cursor)),
-            )
-            .child(label("API KEY", MUTED))
-            .child(
-                div().id("key-input").track_focus(&self.key_focus)
-                    .on_key_down(cx.listener(Self::on_key_key))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.key_focus, cx); }))
-                    .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if key_focused { ACCENT } else { BORDER })).w(px(520.))
-                    .child(cursor_text(if self.key_input.is_empty() { "" } else { "••••••••" }, self.key_cursor)),
-            )
-            .child(div().flex().flex_row().child(btn("save-settings", "Save settings", GREEN).on_click(cx.listener(|this, _, _, cx| this.save_settings(cx)))))
-            .child(label("SYSTEM PROMPT", MUTED).mt_3())
-            .child(
-                div().flex().flex_row().child(
-                    btn(
-                        "view-prompt",
-                        if self.show_prompt { "Hide assembled prompt" } else { "View assembled prompt" },
-                        PANEL2,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_prompt = !this.show_prompt;
-                        cx.notify();
-                    })),
+            .child(div().flex_1())
+            .child(div().text_xs().text_color(rgb(MUTED)).child(truncate(&self.status, 60)));
+
+        let project_card = settings_card(
+            "Project",
+            &format!(
+                "Sessions live under their project (~/.rambo/sessions). Default project: {}.",
+                default_project().display()
+            ),
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(settings_label("Project folder"))
+                .child(
+                    field("project-input", project_focused)
+                        .track_focus(&self.project_focus)
+                        .on_key_down(cx.listener(Self::on_project_key))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                            window.focus(&this.project_focus, cx);
+                        }))
+                        .child(cursor_text(&self.project_input, self.project_cursor)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(btn("browse-project", "Open folder…", ACCENT).on_click(cx.listener(|this, _, _, cx| this.browse_project(cx))))
+                        .child(btn("open-project", "Open typed path", PANEL2).on_click(cx.listener(|this, _, _, cx| this.open_project(cx)))),
                 ),
-            )
-            .child(if self.show_prompt {
-                let prompt = self.host.system_prompt();
-                let est = (prompt.len() + 3) / 4;
-                div().flex().flex_col().gap_1()
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                        "~{est} tokens (chars/4) · {} chars · layers: core → project (AGENTS.md) → skills → environment → repo map",
-                        prompt.len()
-                    )))
-                    .child(
-                        div().id("prompt-scroll").flex().flex_col().max_h(px(320.)).overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                            .child(div().font_family("monospace").text_xs().child(lines(&prompt, 500))),
-                    )
-            } else {
+        );
+
+        let model_card = settings_card(
+            "Model & provider",
+            "OpenAI-compatible endpoint used for chat. Settings are saved to ~/.rambo/settings.json.",
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div().flex().flex_col().gap_2()
+                        .child(settings_label("Model"))
+                        .child(
+                            field("model-input", model_focused)
+                                .track_focus(&self.model_focus)
+                                .on_key_down(cx.listener(Self::on_model_key))
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.model_focus, cx);
+                                }))
+                                .child(cursor_text(&self.model_input, self.model_cursor)),
+                        ),
+                )
+                .child(
+                    div().flex().flex_col().gap_2()
+                        .child(settings_label("Base URL"))
+                        .child(
+                            field("base-input", base_focused)
+                                .track_focus(&self.base_focus)
+                                .on_key_down(cx.listener(Self::on_base_key))
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.base_focus, cx);
+                                }))
+                                .child(cursor_text(&self.base_input, self.base_cursor)),
+                        ),
+                )
+                .child(
+                    div().flex().flex_col().gap_2()
+                        .child(settings_label("API key"))
+                        .child(
+                            field("key-input", key_focused)
+                                .track_focus(&self.key_focus)
+                                .on_key_down(cx.listener(Self::on_key_key))
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.key_focus, cx);
+                                }))
+                                .child(if self.key_input.is_empty() {
+                                    div().text_color(rgb(MUTED)).child("Not set — paste a key")
+                                } else {
+                                    div().child(cursor_text("••••••••", self.key_cursor))
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
+                        .child(btn("save-settings", "Save settings", ACCENT).on_click(cx.listener(|this, _, _, cx| this.save_settings(cx))))
+                        .child(div().text_xs().text_color(rgb(MUTED)).child("Changes apply to the next chat turn.")),
+                ),
+        );
+
+        let prompt = if self.show_prompt { Some(self.host.system_prompt()) } else { None };
+        let prompt_body = if let Some(prompt) = &prompt {
+            let est = (prompt.len() + 3) / 4;
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                    "~{est} tokens (chars/4) · {} chars · layers: core → project (AGENTS.md) → skills → environment → repo map",
+                    prompt.len()
+                )))
+                .child(
+                    div()
+                        .id("prompt-scroll")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(320.))
+                        .overflow_y_scroll()
+                        .p_3()
+                        .rounded_md()
+                        .bg(rgb(DARK))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .font_family("monospace")
+                        .text_xs()
+                        .child(lines(prompt, 500)),
+                )
+        } else {
+            div()
+        };
+        let prompt_card = settings_card(
+            "System prompt",
+            "Inspect the assembled prompt sent with each turn.",
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div().flex().flex_row().child(
+                        btn(
+                            "view-prompt",
+                            if self.show_prompt { "Hide assembled prompt" } else { "View assembled prompt" },
+                            PANEL2,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_prompt = !this.show_prompt;
+                            cx.notify();
+                        })),
+                    ),
+                )
+                .child(prompt_body),
+        );
+
+        let stats: Vec<(String, String)> = vec![
+            ("Tools loaded".into(), self.tools.len().to_string()),
+            ("Host inventory".into(), self.host.inventory.len().to_string()),
+            ("Snapshots".into(), self.snapshot_count.to_string()),
+            ("Context (last request)".into(), self.last_input_tokens.to_string()),
+            ("Billed in".into(), self.usage_total.input_tokens.to_string()),
+            ("Billed out".into(), self.usage_total.output_tokens.to_string()),
+            ("Permission rules".into(), self.host.settings.permissions.len().to_string()),
+            ("Status".into(), self.status.clone()),
+        ];
+        let mut tiles = div().flex().flex_col().gap_2();
+        for chunk in stats.chunks(4) {
+            let mut row = div().flex().flex_row().gap_2();
+            for (label, value) in chunk {
+                row = row.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(rgb(PANEL2))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .child(div().text_xs().text_color(rgb(MUTED)).child(label.clone()))
+                        .child(div().font_family("monospace").text_color(rgb(TEXT)).child(truncate(value, 24))),
+                );
+            }
+            tiles = tiles.child(row);
+        }
+        let stats_card = settings_card("Statistics", "Session and workspace counters for this run.", tiles);
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .h_full()
+            .child(page_header)
+            .child(
                 div()
-            })
-            .child(label("STATISTICS", MUTED).mt_3())
-            .child(div().id("settings-scroll").p_2().rounded_md().bg(rgb(DARK)).child(lines(&stats, 20)))
-        )
+                    .id("settings-page-scroll")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .py_5()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(760.))
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(project_card)
+                            .child(model_card)
+                            .child(prompt_card)
+                            .child(stats_card),
+                    ),
+            )
     }
+}
+
+fn settings_label(text: &'static str) -> Div {
+    div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(text)
+}
+
+fn settings_card(title: &'static str, description: &str, body: Div) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .rounded_lg()
+        .bg(rgb(PANEL))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
+                .child(div().text_xs().text_color(rgb(MUTED)).child(description.to_string())),
+        )
+        .child(body)
 }
