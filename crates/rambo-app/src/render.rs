@@ -376,17 +376,17 @@ impl RamboApp {
     }
 }
 impl Render for RamboApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        manager(self, cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        manager(self, window, cx)
     }
 }
 
-fn manager(this: &mut RamboApp, cx: &mut Context<RamboApp>) -> Div {
+fn manager(this: &mut RamboApp, window: &mut Window, cx: &mut Context<RamboApp>) -> Div {
     let rail = this.render_rail(cx);
     let content = match this.page {
         Page::Chat => this.render_chat_page(cx),
         Page::Files => this.render_files_page(cx),
-        Page::Terminal => this.render_terminal(cx),
+        Page::Terminal => this.render_terminal(window, cx),
         Page::Changes => this.render_changes(cx),
         Page::System => this.render_system(),
         Page::Tools => this.render_tools(cx),
