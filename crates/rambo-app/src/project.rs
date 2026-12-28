@@ -341,6 +341,39 @@ impl RamboApp {
         true
     }
 
+    /// Open the system folder picker (XDG portal via GPUI) so any
+    /// folder on the machine can be chosen as the project.
+    pub(crate) fn browse_project(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = match rx.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) => None, // cancelled
+                Ok(Err(e)) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.status = format!("Folder picker unavailable: {e}");
+                        cx.notify();
+                    });
+                    None
+                }
+                Err(_) => None,
+            };
+            if let Some(p) = picked {
+                let _ = this.update(cx, |app, cx| {
+                    app.project_input = p.to_string_lossy().into_owned();
+                    app.project_cursor = app.project_input.len();
+                    app.load_project(p, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn open_project(&mut self, cx: &mut Context<Self>) {
         let raw = self.project_input.trim().to_string();
         if raw.is_empty() {

@@ -359,7 +359,11 @@ impl RamboApp {
                     .px_2().py_1().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(if project_focused { ACCENT } else { BORDER })).w(px(520.))
                     .child(cursor_text(&self.project_input, self.project_cursor)),
             )
-            .child(div().flex().flex_row().child(btn("open-project", "Open project", ACCENT).on_click(cx.listener(|this, _, _, cx| this.open_project(cx)))))
+            .child(
+                div().flex().flex_row().gap_1()
+                    .child(btn("browse-project", "Open folder…", ACCENT).on_click(cx.listener(|this, _, _, cx| this.browse_project(cx))))
+                    .child(btn("open-project", "Open typed path", PANEL2).on_click(cx.listener(|this, _, _, cx| this.open_project(cx)))),
+            )
             .child(label("MODEL", MUTED).mt_2())
             .child(
                 div().id("model-input").track_focus(&self.model_focus)
