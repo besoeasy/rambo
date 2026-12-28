@@ -103,6 +103,10 @@ impl RamboApp {
             Err(e) => self.status = format!("Settings save failed: {e}"),
         }
         self.host.invalidate_system_prompt();
+        // Provider/base URL may have changed: load cached catalog for the
+        // new endpoint and refresh discovery in the background.
+        self.load_cached_models();
+        self.refresh_models(cx);
         cx.notify();
     }
 

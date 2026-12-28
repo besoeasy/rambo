@@ -3,6 +3,7 @@
 pub mod config;
 pub mod lsp;
 pub mod mcp;
+pub mod models;
 pub mod permissions;
 pub mod plugins;
 pub mod prompt;

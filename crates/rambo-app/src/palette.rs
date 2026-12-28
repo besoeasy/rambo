@@ -41,6 +41,7 @@ pub(crate) enum PaletteItem {
 pub(crate) enum PaletteAction {
     NewSession,
     OpenFolder,
+    ChangeModel,
     StopRun,
     RescanTools,
     Settings,
@@ -55,6 +56,7 @@ impl PaletteItem {
             PaletteItem::Action(a) => match a {
                 PaletteAction::NewSession => "New session".into(),
                 PaletteAction::OpenFolder => "Open folder…".into(),
+                PaletteAction::ChangeModel => "Change model…".into(),
                 PaletteAction::StopRun => "Stop running agent".into(),
                 PaletteAction::RescanTools => "Rescan host tools".into(),
                 PaletteAction::Settings => "Open Settings (model, prompt, project)".into(),
@@ -119,6 +121,7 @@ impl RamboApp {
             let actions = [
                 PaletteAction::NewSession,
                 PaletteAction::OpenFolder,
+                PaletteAction::ChangeModel,
                 PaletteAction::Settings,
                 PaletteAction::RescanTools,
             ];
@@ -198,7 +201,9 @@ impl RamboApp {
     }
 
     pub(crate) fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.show_palette {
+        if self.show_models {
+            self.close_model_picker(window, cx);
+        } else if self.show_palette {
             self.close_palette(window, cx);
         } else if self.show_sessions {
             self.show_sessions = false;
@@ -266,6 +271,7 @@ impl RamboApp {
                     self.goto_page(Page::Chat, window, cx);
                 }
                 PaletteAction::OpenFolder => self.browse_project(cx),
+                PaletteAction::ChangeModel => self.open_model_picker(window, cx),
                 PaletteAction::StopRun => self.stop_run(cx),
                 PaletteAction::RescanTools => {
                     self.host.rescan_inventory();

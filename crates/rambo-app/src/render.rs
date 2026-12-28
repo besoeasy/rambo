@@ -242,10 +242,7 @@ impl RamboApp {
             .mt_1()
             .child(
                 pill("pill-model", format!("{} ▾", self.host.settings.model))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.page = Page::Settings;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.open_model_picker(window, cx))),
             )
             .child(
                 pill(
@@ -426,6 +423,19 @@ fn manager(this: &mut RamboApp, window: &mut Window, cx: &mut Context<RamboApp>)
                 .flex_row()
                 .justify_center()
                 .child(this.render_palette(cx)),
+        );
+    }
+    if this.show_models {
+        outer = outer.child(
+            div()
+                .absolute()
+                .top(px(64.))
+                .left(px(0.))
+                .right(px(0.))
+                .flex()
+                .flex_row()
+                .justify_center()
+                .child(this.render_model_picker(cx)),
         );
     }
     outer

@@ -2,6 +2,7 @@ mod actions;
 mod gates;
 mod highlight;
 mod icons;
+mod model_picker;
 mod palette;
 mod panes;
 mod project;
@@ -152,6 +153,14 @@ pub struct RamboApp {
     pub palette_sel: usize,
     pub palette_files_only: bool,
     pub palette_focus: FocusHandle,
+    pub models: Vec<String>,
+    pub models_loading: bool,
+    pub models_error: Option<String>,
+    pub show_models: bool,
+    pub model_query: String,
+    pub model_picker_cursor: usize,
+    pub model_sel: usize,
+    pub model_picker_focus: FocusHandle,
     pub usage_total: Usage,
     /// Prompt tokens of the most recent model request (context size),
     /// as opposed to usage_total which sums billed tokens over all turns.
@@ -173,6 +182,7 @@ impl RamboApp {
         let key_focus = cx.focus_handle();
         let new_file_focus = cx.focus_handle();
         let palette_focus = cx.focus_handle();
+        let model_picker_focus = cx.focus_handle();
 
         let rules = host.settings.permissions.clone();
         let (perm_tx, mut perm_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
@@ -306,6 +316,14 @@ impl RamboApp {
             palette_sel: 0,
             palette_files_only: false,
             palette_focus,
+            models: Vec::new(),
+            models_loading: false,
+            models_error: None,
+            show_models: false,
+            model_query: String::new(),
+            model_picker_cursor: 0,
+            model_sel: 0,
+            model_picker_focus,
             usage_total,
             last_input_tokens,
         };
@@ -315,6 +333,7 @@ impl RamboApp {
             }
         }
         app.chat_scroll.scroll_to_bottom();
+        app.load_cached_models();
         match app.page {
             Page::Terminal => window.focus(&app.terminal_focus, cx),
             Page::Files => window.focus(&app.editor_focus, cx),
