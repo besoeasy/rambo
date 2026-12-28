@@ -209,6 +209,10 @@ impl RamboApp {
                     })),
             )
             .child(div().text_color(rgb(MUTED)).text_xs().child(session_name))
+            .child(
+                btn("new-session-top", "+ New", PANEL2)
+                    .on_click(cx.listener(|this, _, _, cx| this.new_session(cx))),
+            )
             .child(div().flex_1())
             .child(
                 btn("toggle-review", if self.review_open { "Hide review" } else { "Review" }, PANEL2)
