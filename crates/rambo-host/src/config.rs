@@ -66,6 +66,9 @@ pub struct Settings {
     pub max_tokens: Option<u32>,
     #[serde(default)]
     pub permissions: Vec<crate::permissions::PermissionRule>,
+    /// When true, ask-level permission prompts are approved automatically.
+    #[serde(default)]
+    pub auto_approve: bool,
     #[serde(default = "default_project")]
     pub default_project: String,
     #[serde(default)]
@@ -95,6 +98,7 @@ impl Default for Settings {
             api_key: None,
             max_tokens: None,
             permissions: Vec::new(),
+            auto_approve: false,
             default_project: default_project(),
             enable_bundled_path: true,
         }

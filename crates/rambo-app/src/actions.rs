@@ -3,6 +3,7 @@ use gpui::{ClipboardItem, Context, KeyDownEvent, Window};
 use rambo_host::permissions::{Decision, PermissionRule};
 use rambo_ai::Usage;
 use rambo_session::{EntryKind, Session};
+use std::sync::atomic::Ordering;
 
 impl RamboApp {
     pub fn answer_permission(&mut self, decision: Decision, cx: &mut Context<Self>) {
@@ -42,6 +43,28 @@ impl RamboApp {
             self.host.audit(&line);
             let _ = p.respond.send(Decision::Allow);
             self.status = format!("{} allowed always ({pattern})", p.tool);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_auto_approve(&mut self, cx: &mut Context<Self>) {
+        let next = !self.auto_approve.load(Ordering::Relaxed);
+        self.auto_approve.store(next, Ordering::Relaxed);
+        self.host.settings.auto_approve = next;
+        if let Err(e) = self.host.settings.save(&self.host.paths) {
+            self.status = format!("Auto-approve saved in memory; write failed: {e}");
+        } else {
+            self.status = if next { "Auto-approve on".into() } else { "Auto-approve off".into() };
+        }
+        if next {
+            while let Some(p) = self.pending_permissions.pop_front() {
+                let line = format!(
+                    "{{\"tool\":\"{}\",\"args\":{},\"decision\":\"AutoApprove\"}}",
+                    p.tool, p.args
+                );
+                self.host.audit(&line);
+                let _ = p.respond.send(Decision::Allow);
+            }
         }
         cx.notify();
     }

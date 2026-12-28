@@ -2,6 +2,7 @@ use rambo_agent::{InstallRequest, Tool, ToolContext, ToolResult};
 use rambo_ai::ToolDef;
 use rambo_host::permissions::{Decision, PermissionRule, decide_tool};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
 
@@ -19,6 +20,8 @@ pub struct PermissionTool {
     /// Shared with RamboApp so "Allow always" rules take effect live
     /// for every wrapped tool without rebuilding them.
     pub rules: Arc<Mutex<Vec<PermissionRule>>>,
+    /// Live composer toggle: when on, Ask decisions run without a dialog.
+    pub auto_approve: Arc<AtomicBool>,
     pub tx: mpsc::UnboundedSender<PermissionPrompt>,
 }
 
@@ -37,6 +40,9 @@ impl Tool for PermissionTool {
             Decision::Allow => self.inner.execute(args, ctx).await,
             Decision::Deny => ToolResult::err(format!("Permission denied by rule for {name}")),
             Decision::Ask => {
+                if self.auto_approve.load(Ordering::Relaxed) {
+                    return self.inner.execute(args, ctx).await;
+                }
                 let (tx, rx) = oneshot::channel();
                 if self
                     .tx

@@ -25,6 +25,7 @@ use project::open_or_create_session;
 use rambo_session::{Session, list_sessions, session_dir};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use terminal::{CellPos, PtySession, TermSelection, VtRow, plain_text, snapshot_rows_sel, spawn_shell};
@@ -166,6 +167,7 @@ pub struct RamboApp {
     pub model_sel: usize,
     pub model_picker_focus: FocusHandle,
     pub rules: Arc<Mutex<Vec<PermissionRule>>>,
+    pub auto_approve: Arc<AtomicBool>,
     pub perm_tx: mpsc::UnboundedSender<PermissionPrompt>,
     pub inst_tx: mpsc::UnboundedSender<InstallPrompt>,
     pub question_tx: mpsc::UnboundedSender<QuestionPrompt>,
@@ -199,12 +201,14 @@ impl RamboApp {
         let question_focus = cx.focus_handle();
 
         let rules = Arc::new(Mutex::new(host.settings.permissions.clone()));
+        let auto_approve = Arc::new(AtomicBool::new(host.settings.auto_approve));
         let (perm_tx, mut perm_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
         let (inst_tx, mut inst_rx) = mpsc::unbounded_channel::<InstallPrompt>();
         let (question_tx, mut question_rx) = mpsc::unbounded_channel::<QuestionPrompt>();
         let tools: Vec<Arc<dyn Tool>> = build_tools(
             &host,
             rules.clone(),
+            auto_approve.clone(),
             perm_tx.clone(),
             inst_tx.clone(),
             question_tx.clone(),
@@ -330,6 +334,7 @@ impl RamboApp {
             model_sel: 0,
             model_picker_focus,
             rules,
+            auto_approve,
             perm_tx,
             inst_tx,
             question_tx,
@@ -727,6 +732,7 @@ impl RamboApp {
 pub(crate) fn build_tools(
     host: &Host,
     rules: Arc<Mutex<Vec<PermissionRule>>>,
+    auto_approve: Arc<AtomicBool>,
     perm_tx: mpsc::UnboundedSender<PermissionPrompt>,
     inst_tx: mpsc::UnboundedSender<InstallPrompt>,
     question_tx: mpsc::UnboundedSender<QuestionPrompt>,
@@ -741,6 +747,7 @@ pub(crate) fn build_tools(
                 Arc::new(PermissionTool {
                     inner: t.clone(),
                     rules: rules.clone(),
+                    auto_approve: auto_approve.clone(),
                     tx: perm_tx.clone(),
                 }) as Arc<dyn Tool>
             }

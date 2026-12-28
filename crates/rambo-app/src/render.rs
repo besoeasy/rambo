@@ -3,6 +3,7 @@ use crate::palette::*;
 use crate::theme::*;
 use crate::{Item, Page, RamboApp, ReviewTab, SendMode};
 use gpui::prelude::*;
+use std::sync::atomic::Ordering;
 use gpui::{
     Context, Div, ElementId, FontWeight, InteractiveElement, MouseButton, Render, SharedString, Window, div,
     px, rgb,
@@ -394,6 +395,30 @@ impl RamboApp {
                     };
                     cx.notify();
                 })),
+            )
+            .child(
+                {
+                    let autoon = self.auto_approve.load(Ordering::Relaxed);
+                    div()
+                        .id("pill-auto-approve")
+                        .cursor_pointer()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .text_xs()
+                        .text_color(rgb(if autoon { TEXT } else { MUTED }))
+                        .bg(rgb(PANEL))
+                        .border_1()
+                        .border_color(rgb(if autoon { ACCENT } else { BORDER }))
+                        .hover(|s| s.text_color(rgb(TEXT)).bg(rgb(PANEL2)).border_color(rgb(BORDER_HI)))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_auto_approve(cx)))
+                        .child(div().w(px(6.)).h(px(6.)).rounded_md().bg(rgb(if autoon { ACCENT } else { BORDER_HI })))
+                        .child(format!("Auto-approve: {}", if autoon { "On" } else { "Off" }))
+                },
             )
             .child(pill(
                 "pill-tokens",

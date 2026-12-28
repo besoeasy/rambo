@@ -290,7 +290,14 @@ impl RamboApp {
         let perm_tx = self.perm_tx.clone();
         let inst_tx = self.inst_tx.clone();
         let question_tx = self.question_tx.clone();
-        self.tools = crate::build_tools(&self.host, rules, perm_tx, inst_tx, question_tx);
+        self.tools = crate::build_tools(
+            &self.host,
+            rules,
+            self.auto_approve.clone(),
+            perm_tx,
+            inst_tx,
+            question_tx,
+        );
     }
 
     /// Mark the project trusted, persist it, and load project resources
