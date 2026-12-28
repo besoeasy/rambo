@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --pull) PULL=1; shift ;;
     -h|--help)
-      sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
       exit 0 ;;
     --arch) ARCH_ARG="$2"; PASSTHRU+=(--arch "$2"); shift 2 ;;
     --arch=*) ARCH_ARG="${1#*=}"; PASSTHRU+=("$1"); shift ;;
@@ -42,14 +42,8 @@ fi
 # --- Toolchain preflight -----------------------------------------------------
 export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v cargo >/dev/null 2>&1; then
-  echo "== cargo not found — installing Rust via rustup (minimal, stable)"
-  if command -v curl >/dev/null 2>&1; then
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal --default-toolchain stable
-  else
-    echo "error: install Rust 1.85+ from https://rustup.rs (no curl to auto-install)" >&2
-    exit 1
-  fi
+  echo "error: cargo not found in PATH — install Rust 1.85+ first: https://rustup.rs" >&2
+  exit 1
 fi
 for tool in python3 curl; do
   command -v "$tool" >/dev/null 2>&1 || {
