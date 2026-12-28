@@ -138,7 +138,7 @@ impl RamboApp {
 
     fn render_review_terminal(&mut self, cx: &mut Context<Self>) -> Div {
         let out = self.terminal_text.clone();
-        let tail: String = out.chars().rev().take(4000).collect::<String>().chars().rev().collect();
+        let tail = tail_lines(&out, 200);
         div().flex().flex_col().gap_2().p_2().flex_1().h_full()
             .child(
                 div().flex().flex_row().gap_2().items_center()

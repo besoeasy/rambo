@@ -100,6 +100,16 @@ pub(crate) fn lines(text: &str, max_lines: usize) -> Div {
     d
 }
 
+/// Last `max` lines of `text` (terminals/editors show the tail, not the
+/// first screenful of history).
+pub(crate) fn tail_lines(text: &str, max: usize) -> String {
+    let total = text.lines().count();
+    if total <= max {
+        return text.to_string();
+    }
+    text.lines().skip(total - max).collect::<Vec<_>>().join("\n")
+}
+
 pub(crate) fn label(text: &'static str, color: u32) -> Div {
     div()
         .text_color(rgb(color))

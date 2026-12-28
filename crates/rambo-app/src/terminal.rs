@@ -65,3 +65,107 @@ pub fn spawn_shell(cwd: &Path) -> Result<PtySession, String> {
         shell,
     })
 }
+
+/// Strip VT/ANSI escape sequences from raw PTY output for display.
+///
+/// The PTY advertises `TERM=xterm-256color`, so shells/readline emit
+/// colour codes, OSC window titles, bracketed-paste toggles and `\r`
+/// progress updates. Rendering those bytes literally is the gibberish
+/// you see without a terminal emulator. This state machine removes
+/// CSI/OSC/charset escapes, applies `\r` (truncate current line) and
+/// backspace semantics, expands tabs, and drops other C0 controls.
+/// Full-screen apps (vim/htop) still need a real VT emulator
+/// (alacritty_terminal — plan §17.1); line-mode shell output is clean.
+pub fn sanitize_terminal(input: &str) -> String {
+    #[derive(Clone, Copy, PartialEq)]
+    enum S {
+        Ground,
+        Esc,
+        Csi,
+        Osc,
+        OscEsc,
+        EscOneMore,
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut state = S::Ground;
+    // A `\r` only truncates the current line once more text follows on
+    // it; `\r\n` (the PTY line ending) keeps the finished line intact.
+    let mut pending_cr = false;
+    for ch in input.chars() {
+        if state == S::Ground && pending_cr {
+            if ch == '\n' {
+                out.push('\n');
+                pending_cr = false;
+                continue;
+            }
+            if ch != '\r' && ch != '\x1b' {
+                match out.rfind('\n') {
+                    Some(pos) => out.truncate(pos + 1),
+                    None => out.clear(),
+                }
+                pending_cr = false;
+            }
+        }
+        match state {
+            S::Ground => match ch {
+                '\x1b' => state = S::Esc,
+                '\r' => pending_cr = true,
+                '\x08' | '\x7f' => {
+                    if !out.ends_with('\n') {
+                        out.pop();
+                    }
+                }
+                '\t' => out.push_str("    "),
+                '\n' => out.push('\n'),
+                c if (c as u32) < 0x20 => {}
+                c => out.push(c),
+            },
+            S::Esc => match ch {
+                '[' => state = S::Csi,
+                ']' => state = S::Osc,
+                '(' | ')' | '*' | '+' | '#' | '%' => state = S::EscOneMore,
+                _ => state = S::Ground,
+            },
+            S::Csi => {
+                if ('\x40'..='\x7e').contains(&ch) {
+                    state = S::Ground;
+                }
+            }
+            S::Osc => match ch {
+                '\x07' => state = S::Ground,
+                '\x1b' => state = S::OscEsc,
+                _ => {}
+            },
+            S::OscEsc => state = S::Ground,
+            S::EscOneMore => state = S::Ground,
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_terminal;
+
+    #[test]
+    fn strips_ansi_colour_prompt() {
+        let raw = "\x1b[1;32muser@host\x1b[0m$ ls\r\nfile.txt\n";
+        assert_eq!(sanitize_terminal(raw), "user@host$ ls\nfile.txt\n");
+    }
+
+    #[test]
+    fn strips_osc_and_bracketed_paste() {
+        let raw = "\x1b]0;my title\x07prompt\x1b[?2004h$ \x1b[?2004l";
+        assert_eq!(sanitize_terminal(raw), "prompt$ ");
+    }
+
+    #[test]
+    fn carriage_return_overwrites_progress() {
+        assert_eq!(sanitize_terminal("10%\r20%\r100%\n"), "100%\n");
+    }
+
+    #[test]
+    fn backspace_edits_and_controls_dropped() {
+        assert_eq!(sanitize_terminal("ab\x08c\x07\n"), "ac\n");
+    }
+}

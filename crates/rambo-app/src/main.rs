@@ -20,7 +20,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use terminal::{PtySession, spawn_shell};
+use terminal::{PtySession, sanitize_terminal, spawn_shell};
 use actions::{list_project_files, transcript_from_session};
 use tokio::sync::mpsc;
 
@@ -237,7 +237,7 @@ impl RamboApp {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
-                let text = out.lock().unwrap().clone();
+                let text = sanitize_terminal(&out.lock().unwrap().clone());
                 let _ = this.update(cx, |app, cx| {
                     if app.terminal_text != text {
                         app.terminal_text = text;

@@ -68,7 +68,7 @@ impl RamboApp {
                         cx.notify();
                     }))))
             .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().p_2().rounded_md().bg(rgb(DARK))
-                .child(lines(&out, 500)))
+                .child(lines(&tail_lines(&out, 500), 500)))
             .child(
                 div()
                     .id("terminal-input")
