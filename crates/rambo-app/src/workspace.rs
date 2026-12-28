@@ -296,35 +296,94 @@ impl RamboApp {
         let kernel = std::process::Command::new("uname").arg("-srmo").output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
         let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
-        let rows: Vec<(&str, String)> = vec![
-            ("OS", os_line),
-            ("Kernel", kernel),
-            ("Hostname", hostname),
-            ("Project", self.project.display().to_string()),
-            ("Model", self.host.settings.model.clone()),
-            ("Base URL", self.host.settings.resolve_base_url()),
-            ("API key configured", self.host.settings.resolve_api_key(&self.host.paths).is_some().to_string()),
-            ("Sessions", self.sessions.len().to_string()),
-            ("Tools loaded", self.tools.len().to_string()),
-        ];
-        let mut list = div().flex().flex_col().gap_2();
-        for (k, v) in rows {
-            list = list.child(
-                div().flex().flex_row().gap_2()
-                    .child(div().w(px(190.)).text_color(rgb(MUTED)).child(k.to_string()))
-                    .child(div().child(v)),
-            );
-        }
-        if !self.host.diagnostics.is_empty() {
-            list = list.child(
-                div().flex().flex_col().gap_1().mt_2()
-                    .child(label("DIAGNOSTICS", MUTED))
-                    .child(lines(&self.host.diagnostics.join("\n"), 20)),
-            );
-        }
-        div().flex().flex_col().gap_2().p_3().flex_1().h_full()
-            .child(page_title("System"))
-            .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().child(list))
+        let api_configured = self.host.settings.resolve_api_key(&self.host.paths).is_some();
+
+        let machine = system_card(
+            "Machine",
+            "Host identity reported by the Linux system.",
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(system_tile("OS", &os_line))
+                .child(system_tile("Kernel", &kernel))
+                .child(system_tile("Hostname", &hostname)),
+        );
+        let runtime = system_card(
+            "Workspace",
+            "Active project and model endpoint for this session.",
+            div()
+                .flex()
+                .flex_col()
+                .child(system_row("Project", &self.project.display().to_string(), true))
+                .child(system_row("Model", &self.host.settings.model, true))
+                .child(system_row("Base URL", &self.host.settings.resolve_base_url(), true))
+                .child(system_row("API key", if api_configured { "configured" } else { "not configured" }, false))
+                .child(system_row("Sessions", &self.sessions.len().to_string(), false))
+                .child(system_row("Tools loaded", &self.tools.len().to_string(), false))
+                .child(system_row("Status", &self.status, false)),
+        );
+        let diag_body = if self.host.diagnostics.is_empty() {
+            div().id("diagnostics-scroll").text_xs().text_color(rgb(MUTED)).child("No diagnostics reported.")
+        } else {
+            div()
+                .id("diagnostics-scroll")
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .p_3()
+                .rounded_md()
+                .bg(rgb(DARK))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .font_family("monospace")
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(lines(&self.host.diagnostics.join("\n"), 20))
+        };
+        let diagnostics = system_card("Diagnostics", "Startup notes from host, project and tool scanning.", div().child(diag_body));
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .h_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(44.))
+                    .px_4()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .child(page_title("System"))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(truncate(&hostname, 30)))
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(rgb(MUTED)).child("Linux · Wayland")),
+            )
+            .child(
+                div()
+                    .id("scroll-pane")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .py_4()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(1000.))
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(machine)
+                            .child(runtime)
+                            .child(diagnostics),
+                    ),
+            )
     }
 
     pub(crate) fn render_tools(&mut self, cx: &mut Context<Self>) -> Div {
@@ -362,4 +421,60 @@ impl RamboApp {
             .child(div().text_color(rgb(MUTED)).text_xs().child("Bundled: rg fd jq yq curl aria2c ffmpeg sqlite3 zstd bat pandoc python3 · others host-detected"))
             .child(div().id("scroll-pane").flex().flex_col().flex_1().overflow_y_scroll().child(list))
     }
+}
+
+fn system_card(title: &'static str, description: &'static str, body: Div) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .rounded_lg()
+        .bg(rgb(PANEL))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
+                .child(div().text_xs().text_color(rgb(MUTED)).child(description)),
+        )
+        .child(body)
+}
+
+fn system_tile(label: &'static str, value: &str) -> Div {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .bg(rgb(PANEL2))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .child(div().text_xs().text_color(rgb(MUTED)).child(label))
+        .child(div().text_sm().text_color(rgb(TEXT)).child(truncate(value, 42)))
+}
+
+fn system_row(label: &'static str, value: &str, mono: bool) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .gap_3()
+        .items_start()
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(PANEL2))
+        .child(div().w(px(150.)).text_xs().text_color(rgb(MUTED)).child(label))
+        .child(
+            div()
+                .flex_1()
+                .when(mono, |d| d.font_family("monospace").text_xs())
+                .text_color(rgb(TEXT))
+                .child(value.to_string()),
+        )
 }
