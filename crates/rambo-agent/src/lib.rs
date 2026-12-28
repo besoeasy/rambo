@@ -96,6 +96,10 @@ pub enum AgentEvent {
     ToolEnd { id: String, name: String, content: String, is_error: bool },
     InstallRequested { tool: String, command: String },
     TurnEnd { usage: Usage },
+    /// A message that should be persisted to the session transcript.
+    Message(Message),
+    /// Context was compacted/elided; UI may show status.
+    Compacted { before_tokens: usize, after_tokens: usize },
     Done { final_text: String },
     Error(String),
 }
@@ -107,6 +111,10 @@ pub struct Agent {
     pub messages: Vec<Message>,
     pub tools: Vec<Arc<dyn Tool>>,
     pub max_turns: usize,
+    /// Rough char/4 token budget before auto-compaction.
+    pub compact_after_tokens: usize,
+    /// Keep this many most-recent tool results intact; older ones are elided.
+    pub keep_recent_tool_results: usize,
     steering: VecDeque<String>,
 }
 
@@ -119,6 +127,8 @@ impl Agent {
             messages: Vec::new(),
             tools: Vec::new(),
             max_turns: 50,
+            compact_after_tokens: 48_000,
+            keep_recent_tool_results: 8,
             steering: VecDeque::new(),
         }
     }
@@ -145,11 +155,24 @@ impl Agent {
         ctx: &ToolContext,
         tx: Option<&UnboundedSender<AgentEvent>>,
     ) -> Result<String, AiError> {
-        self.messages.push(Message::User {
-            content: user_input.to_string(),
-        });
+        self.run_with_steering(user_input, ctx, tx, None).await
+    }
+
+    /// Like `run`, but drains steering messages from `steer_rx` between turns.
+    pub async fn run_with_steering(
+        &mut self,
+        user_input: &str,
+        ctx: &ToolContext,
+        tx: Option<&UnboundedSender<AgentEvent>>,
+        mut steer_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+    ) -> Result<String, AiError> {
+        let user = Message::User { content: user_input.to_string() };
+        self.messages.push(user.clone());
+        Self::emit(tx, AgentEvent::Message(user));
         let mut final_text = String::new();
         for _round in 0..self.max_turns {
+            self.drain_steering(&mut steer_rx);
+            self.maybe_compact(tx);
             let req = CompletionRequest {
                 model: self.model.clone(),
                 system: Some(self.system.clone()),
@@ -183,11 +206,13 @@ impl Agent {
                     }
                 }
             }
-            Self::emit(tx, AgentEvent::TurnEnd { usage });
-            self.messages.push(Message::Assistant {
+            Self::emit(tx, AgentEvent::TurnEnd { usage: usage.clone() });
+            let assistant = Message::Assistant {
                 content: text.clone(),
                 tool_calls: calls.clone(),
-            });
+            };
+            self.messages.push(assistant.clone());
+            Self::emit(tx, AgentEvent::Message(assistant));
             final_text = text;
             if calls.is_empty() {
                 if let Some(next) = self.steering.pop_front() {
@@ -218,15 +243,20 @@ impl Agent {
                 futures_util::future::join_all(futs).await
             };
             for (c, res) in results {
-                self.messages.push(Message::Tool {
+                let tool_msg = Message::Tool {
                     tool_call_id: c.id.clone(),
                     name: c.name.clone(),
                     content: res.content,
                     is_error: res.is_error,
-                });
+                };
+                self.messages.push(tool_msg.clone());
+                Self::emit(tx, AgentEvent::Message(tool_msg));
             }
+            self.drain_steering(&mut steer_rx);
             if let Some(next) = self.steering.pop_front() {
-                self.messages.push(Message::User { content: next });
+                let m = Message::User { content: next };
+                self.messages.push(m.clone());
+                Self::emit(tx, AgentEvent::Message(m));
             }
         }
         Self::emit(tx, AgentEvent::Done {
@@ -234,6 +264,142 @@ impl Agent {
         });
         Ok(final_text)
     }
+}
+
+impl Agent {
+    fn drain_steering(&mut self, rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<String>>) {
+        if let Some(rx) = rx {
+            while let Ok(text) = rx.try_recv() {
+                let text = text.trim().to_string();
+                if !text.is_empty() {
+                    self.steering.push_back(text);
+                }
+            }
+        }
+    }
+
+    fn maybe_compact(&mut self, tx: Option<&UnboundedSender<AgentEvent>>) {
+        let before = estimate_tokens(&self.messages);
+        if before < self.compact_after_tokens {
+            // Still elide old tool results to keep context lean.
+            let elided = elide_tool_results(&mut self.messages, self.keep_recent_tool_results);
+            if elided > 0 {
+                let after = estimate_tokens(&self.messages);
+                Self::emit(tx, AgentEvent::Compacted { before_tokens: before, after_tokens: after });
+            }
+            return;
+        }
+        let after = compact_messages(&mut self.messages, self.keep_recent_tool_results);
+        if after < before {
+            Self::emit(tx, AgentEvent::Compacted { before_tokens: before, after_tokens: after });
+        }
+    }
+}
+
+/// Rough token estimator (~4 chars/token).
+pub fn estimate_tokens(messages: &[Message]) -> usize {
+    let chars: usize = messages.iter().map(message_chars).sum();
+    (chars / 4).max(1)
+}
+
+fn message_chars(m: &Message) -> usize {
+    match m {
+        Message::User { content } => content.len(),
+        Message::Assistant { content, tool_calls } => {
+            content.len() + tool_calls.iter().map(|c| c.name.len() + c.arguments.to_string().len() + c.id.len()).sum::<usize>()
+        }
+        Message::Tool { content, name, tool_call_id, .. } => content.len() + name.len() + tool_call_id.len(),
+    }
+}
+
+/// Replace old tool results with a short stub, keeping the most recent `keep_last`.
+/// Returns number of messages elided.
+pub fn elide_tool_results(messages: &mut [Message], keep_last: usize) -> usize {
+    let tool_indices: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| matches!(m, Message::Tool { .. }).then_some(i))
+        .collect();
+    if tool_indices.len() <= keep_last {
+        return 0;
+    }
+    let cut = tool_indices.len() - keep_last;
+    let mut n = 0;
+    for &idx in &tool_indices[..cut] {
+        if let Message::Tool { content, name, .. } = &mut messages[idx] {
+            if content.starts_with("[elided:") { continue; }
+            let chars = content.len();
+            *content = format!("[elided: {name} output, {chars} chars — re-run tool if needed]");
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Deterministic compaction: summarize old messages, keep recent window intact.
+/// Preserves tool-call/result pairing by cutting only at user-message boundaries.
+pub fn compact_messages(messages: &mut Vec<Message>, keep_recent_tools: usize) -> usize {
+    elide_tool_results(messages.as_mut_slice(), keep_recent_tools);
+    let before = estimate_tokens(messages);
+    if messages.len() <= 10 || before < 20_000 {
+        return before;
+    }
+    // Keep the last 8 messages, but never split an assistant(tool_calls) from its tool results.
+    let mut keep_from = messages.len().saturating_sub(8);
+    while keep_from > 0 {
+        match &messages[keep_from] {
+            Message::Tool { .. } => keep_from -= 1,
+            Message::Assistant { tool_calls, .. } if !tool_calls.is_empty() => keep_from -= 1,
+            _ => break,
+        }
+    }
+    if keep_from < 4 {
+        return before;
+    }
+    let mut summary = String::from("[Compacted earlier conversation]\n");
+    for m in &messages[..keep_from] {
+        match m {
+            Message::User { content } => {
+                summary.push_str("- user: ");
+                summary.push_str(&truncate_for_summary(content, 180));
+                summary.push('\n');
+            }
+            Message::Assistant { content, tool_calls } => {
+                if !content.trim().is_empty() {
+                    summary.push_str("- assistant: ");
+                    summary.push_str(&truncate_for_summary(content, 180));
+                    summary.push('\n');
+                }
+                if !tool_calls.is_empty() {
+                    let names: Vec<_> = tool_calls.iter().map(|c| c.name.as_str()).collect();
+                    summary.push_str("- tools called: ");
+                    summary.push_str(&names.join(", "));
+                    summary.push('\n');
+                }
+            }
+            Message::Tool { name, is_error, .. } => {
+                summary.push_str("- tool ");
+                summary.push_str(name);
+                summary.push_str(if *is_error { ": error\n" } else { ": ok\n" });
+            }
+        }
+        if summary.len() > 6000 {
+            summary.push_str("- ...\n");
+            break;
+        }
+    }
+    let mut new_msgs = Vec::with_capacity(1 + messages.len() - keep_from);
+    new_msgs.push(Message::User { content: summary });
+    new_msgs.extend(messages[keep_from..].iter().cloned());
+    *messages = new_msgs;
+    estimate_tokens(messages)
+}
+
+fn truncate_for_summary(s: &str, max: usize) -> String {
+    let s = s.replace('\n', " ");
+    if s.chars().count() <= max { return s; }
+    let t: String = s.chars().take(max).collect();
+    format!("{t}…")
 }
 
 async fn execute_one(

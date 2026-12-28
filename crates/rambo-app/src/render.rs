@@ -175,6 +175,7 @@ impl RamboApp {
             .child(
                 div().flex().flex_col().gap_1().mt_2().text_color(rgb(MUTED))
                     .child(format!("tools: {}  host: {}", self.tools.len(), self.host.inventory.len()))
+                    .child(format!("tokens: in {} / out {}", self.usage_total.input_tokens, self.usage_total.output_tokens))
                     .child(format!("status: {}", self.status)),
             )
     }
@@ -266,7 +267,7 @@ impl RamboApp {
             .child(
                 div().flex().flex_col().gap_1()
                     .child(div().text_color(rgb(MUTED)).child(if self.running {
-                        "Working… (Enter queues after run · Shift+Enter newline)"
+                        "Working… (Enter to steer/queue next instruction · Shift+Enter newline)"
                     } else {
                         "Enter to send · Shift+Enter newline"
                     }))

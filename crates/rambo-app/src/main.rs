@@ -7,7 +7,7 @@ use gates::{InstallGateTool, InstallPrompt, PermissionPrompt, PermissionTool};
 use gpui::{App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent, Window, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 use rambo_agent::{Agent, AgentEvent, Tool};
-use rambo_ai::{OpenAiProvider, Provider};
+use rambo_ai::{OpenAiProvider, Provider, Usage};
 use rambo_host::{Host, Paths, default_project, ensure_project, permissions::Decision, snapshots::SnapshotStore};
 use rambo_session::{Session, list_sessions, session_dir};
 use std::collections::VecDeque;
@@ -83,6 +83,8 @@ pub struct RamboApp {
     pub edited: bool,
     pub snapshots: SnapshotStore,
     pub snapshot_count: usize,
+    pub steer_tx: Option<mpsc::UnboundedSender<String>>,
+    pub usage_total: Usage,
 }
 
 impl RamboApp {
@@ -182,6 +184,8 @@ impl RamboApp {
             edited: false,
             snapshots,
             snapshot_count,
+            steer_tx: None,
+            usage_total: Usage::default(),
         };
         window.focus(&app.chat_focus, cx);
 
@@ -345,7 +349,19 @@ impl RamboApp {
 
     pub fn send_prompt(&mut self, cx: &mut Context<Self>) {
         let text = self.chat_input.trim().to_string();
-        if text.is_empty() || self.running {
+        if text.is_empty() {
+            return;
+        }
+        if self.running {
+            if let Some(tx) = &self.steer_tx {
+                let _ = tx.send(text.clone());
+                self.chat_input.clear();
+                self.transcript.push(Item::Info(format!("Queued steering: {}", text)));
+                self.status = "Steering queued…".into();
+            } else {
+                self.status = "Agent is busy (no steering channel)".into();
+            }
+            cx.notify();
             return;
         }
         let _ = self.snapshots.snapshot("turn");
@@ -367,11 +383,13 @@ impl RamboApp {
         let ctx = self.host.ctx.clone();
         let seed = self.session.context_messages();
         let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
+        let (steer_tx, steer_rx) = mpsc::unbounded_channel::<String>();
+        self.steer_tx = Some(steer_tx);
 
         rt().spawn(async move {
             let mut agent = Agent::new(provider, model, prompt).with_tools(tools);
             agent.messages = seed;
-            let _ = agent.run(&text, &ctx, Some(&tx)).await;
+            let _ = agent.run_with_steering(&text, &ctx, Some(&tx), Some(steer_rx)).await;
         });
 
         cx.spawn(async move |this, cx| {
@@ -429,19 +447,38 @@ impl RamboApp {
                 self.refresh_changes();
             }
             AgentEvent::InstallRequested { .. } => {}
-            AgentEvent::TurnEnd { .. } => {}
-            AgentEvent::Done { final_text } => {
+            AgentEvent::TurnEnd { usage } => {
+                self.usage_total.input_tokens += usage.input_tokens;
+                self.usage_total.output_tokens += usage.output_tokens;
+                self.status = format!(
+                    "Working… (tokens in {} / out {})",
+                    self.usage_total.input_tokens, self.usage_total.output_tokens
+                );
+            }
+            AgentEvent::Message(msg) => {
+                match &msg {
+                    rambo_ai::Message::User { content } => {
+                        // Initial prompt already shown/persisted by send; steered prompts come here.
+                        if self.current_prompt.as_deref() != Some(content.as_str()) {
+                            self.transcript.push(Item::User(content.clone()));
+                        }
+                    }
+                    _ => {}
+                }
+                let _ = self.session.append_message(msg);
+            }
+            AgentEvent::Compacted { before_tokens, after_tokens } => {
+                self.transcript.push(Item::Info(format!(
+                    "Context compacted: ~{before_tokens} → ~{after_tokens} tokens (old tool output elided)."
+                )));
+            }
+            AgentEvent::Done { final_text: _ } => {
                 if let Some(Item::Assistant { streaming, .. }) = self.transcript.last_mut() {
                     *streaming = false;
                 }
                 self.running = false;
-                if let Some(u) = self.current_prompt.take() {
-                    let _ = self.session.append_message(rambo_ai::Message::User { content: u });
-                    let _ = self.session.append_message(rambo_ai::Message::Assistant {
-                        content: final_text,
-                        tool_calls: vec![],
-                    });
-                }
+                self.steer_tx = None;
+                self.current_prompt = None;
                 if self.edited {
                     self.transcript.push(Item::Info(
                         "Suggested next: verify with tests/build, split files over 500 lines, commit changes.".into(),
@@ -449,7 +486,10 @@ impl RamboApp {
                 }
                 self.refresh_files();
                 self.refresh_changes();
-                self.status = "Done".into();
+                self.status = format!(
+                    "Done · tokens in {} / out {}",
+                    self.usage_total.input_tokens, self.usage_total.output_tokens
+                );
             }
             AgentEvent::Error(e) => {
                 self.transcript.push(Item::Info(format!("Error: {e}")));
