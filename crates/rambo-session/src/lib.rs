@@ -290,6 +290,53 @@ pub fn session_dir(data_dir: &Path, cwd: &Path) -> PathBuf {
     data_dir.join("sessions").join(format!("--{cleaned}--"))
 }
 
+/// Project path recorded in a session file's header (exact, unlike the
+/// lossy bucket-dir name which cannot tell `-` from `/`).
+fn header_cwd(path: &Path) -> Option<String> {
+    let file = fs::File::open(path).ok()?;
+    let mut line = String::new();
+    BufReader::new(file).read_line(&mut line).ok()?;
+    let header: SessionHeader = serde_json::from_str(line.trim()).ok()?;
+    (!header.cwd.is_empty()).then_some(header.cwd)
+}
+
+/// All projects that own sessions, grouped project -> sessions (newest
+/// first). No session is listed outside a project: the project is taken
+/// from the session header `cwd`. The default project (/tmp/rambo) sorts
+/// first, the rest alphabetically.
+pub fn list_projects(data_dir: &Path) -> Vec<(PathBuf, Vec<PathBuf>)> {
+    let root = data_dir.join("sessions");
+    let Ok(rd) = fs::read_dir(&root) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+    for e in rd.flatten() {
+        let bucket = e.path();
+        if !bucket.is_dir() {
+            continue;
+        }
+        let Ok(rd) = fs::read_dir(&bucket) else { continue };
+        let mut sessions: Vec<PathBuf> = rd
+            .filter_map(|x| x.ok().map(|x| x.path()))
+            .filter(|p| p.extension().map(|x| x == "jsonl").unwrap_or(false))
+            .collect();
+        sessions.sort();
+        sessions.reverse();
+        let Some(mut iter) = sessions.iter().next().map(|p| header_cwd(p)) else {
+            continue;
+        };
+        let Some(cwd) = iter.take().or_else(|| sessions.iter().find_map(|p| header_cwd(p))) else {
+            continue;
+        };
+        out.push((PathBuf::from(cwd), sessions));
+    }
+    out.sort_by(|a, b| {
+        let rank = |p: &PathBuf| (p != &PathBuf::from("/tmp/rambo")) as u8;
+        rank(&a.0).cmp(&rank(&b.0)).then_with(|| a.0.cmp(&b.0))
+    });
+    out
+}
+
 pub fn list_sessions(data_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
     let dir = session_dir(data_dir, cwd);
     let Ok(rd) = fs::read_dir(dir) else {
@@ -371,6 +418,23 @@ mod tests {
         assert_eq!(loaded.context_messages().len(), 1);
         assert_eq!(loaded.leaf, s.leaf);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn list_projects_groups_sessions_under_project() {
+        let data = std::env::temp_dir().join(format!("rambo-projs-{}", Uuid::new_v4()));
+        for cwd in ["/tmp/rambo", "/home/u/my-proj"] {
+            let dir = session_dir(&data, Path::new(cwd));
+            let _s = Session::create(&dir, Path::new(cwd)).unwrap();
+        }
+        let projects = list_projects(&data);
+        assert_eq!(projects.len(), 2);
+        // Default project first, exact header cwd preserved.
+        assert_eq!(projects[0].0, PathBuf::from("/tmp/rambo"));
+        assert_eq!(projects[0].1.len(), 1);
+        assert_eq!(projects[1].0, PathBuf::from("/home/u/my-proj"));
+        assert_eq!(list_sessions(&data, Path::new("/tmp/rambo")).len(), 1);
+        fs::remove_dir_all(data).unwrap();
     }
 
     #[test]

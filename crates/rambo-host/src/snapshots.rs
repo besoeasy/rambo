@@ -78,6 +78,28 @@ impl SnapshotStore {
         // Restore editor snapshots too? handled by caller refreshing.
         Ok(id.clone())
     }
+
+    /// Restore one project-relative file from the newest snapshot.
+    /// A file created since the snapshot is removed (per-file revert).
+    pub fn restore_file(&self, rel: &Path) -> io::Result<String> {
+        let ids = self.list();
+        let Some(id) = ids.first() else {
+            return Err(io::Error::other("no snapshots to restore from"));
+        };
+        let src = self.project_root().join(id).join(rel);
+        let dst = self.project.join(rel);
+        if src.is_file() {
+            if let Some(p) = dst.parent() {
+                fs::create_dir_all(p)?;
+            }
+            fs::copy(&src, &dst)?;
+        } else if dst.is_file() {
+            fs::remove_file(&dst)?;
+        } else {
+            return Err(io::Error::other("file not in project or snapshot"));
+        }
+        Ok(id.clone())
+    }
 }
 
 fn copy_tree(src: &Path, dest: &Path, root: &Path, bytes: &mut u64) -> io::Result<()> {
@@ -170,6 +192,28 @@ mod tests {
         assert!(id.ends_with("-run1"));
         assert_eq!(fs::read_to_string(proj.join("a.txt")).unwrap(), "v1");
         assert!(!proj.join("new.txt").exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn restore_single_file() {
+        let base = std::env::temp_dir().join(format!("rambo-snap-one-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let proj = base.join("proj");
+        let home = base.join("home");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(proj.join("a.txt"), "v1").unwrap();
+        fs::write(proj.join("b.txt"), "v1").unwrap();
+        let store = SnapshotStore::new(&home, &proj);
+        store.snapshot("run1").unwrap();
+        fs::write(proj.join("a.txt"), "v2").unwrap();
+        fs::write(proj.join("b.txt"), "v2").unwrap();
+        fs::write(proj.join("c.txt"), "new").unwrap();
+        store.restore_file(Path::new("a.txt")).unwrap();
+        assert_eq!(fs::read_to_string(proj.join("a.txt")).unwrap(), "v1");
+        assert_eq!(fs::read_to_string(proj.join("b.txt")).unwrap(), "v2");
+        store.restore_file(Path::new("c.txt")).unwrap();
+        assert!(!proj.join("c.txt").exists());
         fs::remove_dir_all(base).unwrap();
     }
 }

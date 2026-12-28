@@ -81,8 +81,11 @@ fn default_base_url() -> String {
 }
 
 fn default_project() -> String {
-    "/tmp/besoeasy-rambo".into()
+    crate::default_project().to_string_lossy().into_owned()
 }
+
+/// Pre-rename default written into older settings.json files.
+const LEGACY_DEFAULT_PROJECT: &str = "/tmp/besoeasy-rambo";
 
 impl Default for Settings {
     fn default() -> Self {
@@ -104,7 +107,12 @@ impl Settings {
         let Ok(s) = fs::read_to_string(&file) else {
             return Self::default();
         };
-        serde_json::from_str(&s).unwrap_or_default()
+        let mut settings: Self = serde_json::from_str(&s).unwrap_or_default();
+        // Migrate the old default project; next save persists the new one.
+        if settings.default_project == LEGACY_DEFAULT_PROJECT {
+            settings.default_project = default_project();
+        }
+        settings
     }
 
     pub fn save(&self, paths: &Paths) -> std::io::Result<()> {

@@ -165,9 +165,11 @@ fn chrono_now() -> String {
     secs.to_string()
 }
 
-/// Default project directory when none is chosen: /tmp/besoeasy-rambo.
+/// Default project directory when none is chosen: /tmp/rambo.
+/// Every session lives under a project; this is the home project a
+/// first-run or fallback session always belongs to.
 pub fn default_project() -> PathBuf {
-    PathBuf::from("/tmp/besoeasy-rambo")
+    PathBuf::from("/tmp/rambo")
 }
 
 pub fn ensure_project(dir: &Path) -> std::io::Result<PathBuf> {
