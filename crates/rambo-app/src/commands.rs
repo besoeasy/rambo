@@ -15,7 +15,12 @@ pub(crate) const BUILTINS: &[(&str, &str)] = &[
     ("stop", "Stop the running agent"),
     ("undo", "Undo last snapshot"),
     ("auto", "Toggle auto-approve permissions"),
-    ("review", "Toggle Review pane"),
+    ("plan", "Create a concrete plan/todos"),
+    ("fix", "Debug and fix the reported issue"),
+    ("review", "Review code for bugs/risks/tests"),
+    ("ship", "Verify, commit, and summarize"),
+    ("check", "Run relevant tests/build checks"),
+    ("panel", "Toggle Review pane"),
     ("model", "Open model picker"),
     ("chat", "Go to Chat"),
     ("files", "Go to Files"),
@@ -149,8 +154,39 @@ impl RamboApp {
             "stop" => self.stop_run(cx),
             "undo" => self.undo_last_snapshot(cx),
             "auto" => self.toggle_auto_approve(cx),
-            "review" => {
+            "panel" => {
                 self.review_open = !self.review_open;
+            }
+            "plan" => {
+                self.work_mode = crate::WorkMode::Build;
+                return SlashOutcome::Prompt(format!(
+                    "Create a concrete execution plan for this request: {args}. Use todo_write to record the plan as actionable todos (pending/in_progress/done). Then explain the plan briefly and start with the first step if appropriate."
+                , args = if args.is_empty() { "the current task" } else { args }));
+            }
+            "fix" => {
+                self.work_mode = crate::WorkMode::Debug;
+                return SlashOutcome::Prompt(format!(
+                    "Debug and fix this issue: {args}. Reproduce it, find the root cause, apply the smallest correct fix, run the relevant checks/tests, and report what changed."
+                , args = if args.is_empty() { "the issue described in the current context" } else { args }));
+            }
+            "review" => {
+                self.work_mode = crate::WorkMode::Review;
+                self.review_open = true;
+                let focus = if args.is_empty() { String::new() } else { format!(" with focus: {args}") };
+                return SlashOutcome::Prompt(format!(
+                    "Review the current work{focus}. Focus on bugs, regressions, missing tests, and risky assumptions. Use git diff / changed files and relevant checks. Give findings ordered by severity with file references; do not make code changes unless asked."
+                ));
+            }
+            "ship" => {
+                self.work_mode = crate::WorkMode::Build;
+                return SlashOutcome::Prompt(format!(
+                    "Prepare this work to ship: {args}. Run relevant tests/build checks, fix failures, review the diff, then commit with a clear message. Report what was verified and any remaining risk."
+                , args = if args.is_empty() { "current changes" } else { args }));
+            }
+            "check" | "verify" => {
+                return SlashOutcome::Prompt(format!(
+                    "Run the most relevant verification for {args}. Use the project's normal test/build/lint commands, report results clearly, and fix failures if there are any."
+                , args = if args.is_empty() { "the current project/changes" } else { args }));
             }
             "model" => {
                 self.show_models = true;

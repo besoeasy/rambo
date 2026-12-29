@@ -70,6 +70,30 @@ pub enum SendMode {
     Queue,
 }
 
+/// Single-agent workflow mode (no subagents).
+#[derive(Clone, Copy, PartialEq)]
+pub enum WorkMode {
+    Build,
+    Review,
+    Debug,
+}
+
+impl WorkMode {
+    pub fn label(self) -> &'static str {
+        match self { WorkMode::Build => "Build", WorkMode::Review => "Review", WorkMode::Debug => "Debug" }
+    }
+    pub fn instruction(self) -> &'static str {
+        match self {
+            WorkMode::Build => "Mode: BUILD. Implement changes directly, verify them, and keep edits minimal and correct.",
+            WorkMode::Review => "Mode: REVIEW. Prioritize finding bugs, regressions, risks, and missing tests. Do not make code changes unless the user asked; be concrete and evidence-based.",
+            WorkMode::Debug => "Mode: DEBUG. Reproduce the issue, isolate root cause, apply the smallest fix, and verify with tests/logs/commands.",
+        }
+    }
+    pub fn next(self) -> Self {
+        match self { WorkMode::Build => WorkMode::Review, WorkMode::Review => WorkMode::Debug, WorkMode::Debug => WorkMode::Build }
+    }
+}
+
 /// Right-hand pane tabs on the Chat page.
 #[derive(Clone, Copy, PartialEq)]
 pub enum ReviewTab {
@@ -277,6 +301,7 @@ pub struct RamboApp {
     /// Handle of the running agent task so the Stop button can abort it.
     pub run_handle: Option<tokio::task::JoinHandle<()>>,
     pub send_mode: SendMode,
+    pub work_mode: WorkMode,
     pub show_prompt: bool,
     pub show_palette: bool,
     pub palette_query: String,
@@ -461,6 +486,7 @@ impl RamboApp {
             follow_tx: None,
             run_handle: None,
             send_mode: SendMode::Steer,
+            work_mode: WorkMode::Build,
             show_prompt: false,
             show_palette: false,
             palette_query: String::new(),
@@ -755,7 +781,7 @@ impl RamboApp {
             .map(|e| e.model.clone())
             .unwrap_or_else(|| self.host.settings.model.clone());
         let provider = Arc::new(rambo_ai::FallbackProvider::new(entries)) as Arc<dyn Provider>;
-        let prompt = self.host.system_prompt();
+        let prompt = format!("{}\n\n## Active mode\n{}\n", self.host.system_prompt(), self.work_mode.instruction());
         let tools = self.tools.clone();
         let ctx = self.host.ctx.clone();
         let seed = self.session.context_messages();

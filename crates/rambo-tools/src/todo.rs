@@ -5,7 +5,10 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
 
-fn todo_file() -> PathBuf {
+fn todo_file(project: Option<&std::path::Path>) -> PathBuf {
+    if let Some(p) = project {
+        return p.join(".rambo").join("todos.json");
+    }
     let home = std::env::var_os("RAMBO_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rambo")))
@@ -31,7 +34,7 @@ impl Tool for TodoWriteTool {
     async fn execute(&self, args: &Value, ctx: &ToolContext) -> ToolResult {
         let todos = args.get("todos").cloned().unwrap_or(json!([]));
         let text = serde_json::to_string_pretty(&todos).unwrap_or_default();
-        let path = todo_file();
+        let path = todo_file(Some(&ctx.cwd));
         if let Some(p) = path.parent() {
             let _ = fs::create_dir_all(p);
         }
@@ -55,7 +58,7 @@ impl Tool for TodoReadTool {
         }
     }
     async fn execute(&self, _args: &Value, _ctx: &ToolContext) -> ToolResult {
-        let path = todo_file();
+        let path = todo_file(Some(&_ctx.cwd));
         match fs::read_to_string(&path) {
             Ok(s) => ToolResult::ok(s),
             Err(_) => ToolResult::ok("[]"),

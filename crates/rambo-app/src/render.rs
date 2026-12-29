@@ -434,7 +434,7 @@ impl RamboApp {
                 pill(
                     "pill-send-mode",
                     format!(
-                        "Mode: {} ▾",
+                        "Send: {} ▾",
                         match self.send_mode {
                             SendMode::Steer => "Steer",
                             SendMode::Queue => "Queue",
@@ -446,6 +446,17 @@ impl RamboApp {
                         SendMode::Steer => SendMode::Queue,
                         SendMode::Queue => SendMode::Steer,
                     };
+                    cx.notify();
+                })),
+            )
+            .child(
+                pill(
+                    "pill-work-mode",
+                    format!("Mode: {} ▾", self.work_mode.label()),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.work_mode = this.work_mode.next();
+                    this.status = format!("Mode: {}", this.work_mode.label());
                     cx.notify();
                 })),
             )

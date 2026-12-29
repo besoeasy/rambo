@@ -184,6 +184,26 @@ impl RamboApp {
                 diff_box = diff_box.child(crate::diff::render_diff_card(&self.project, rel, 80));
             }
         }
+        let todos = load_project_todos(&self.project);
+        let mut todo_box = div().flex().flex_col().gap_1().mt_2()
+            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child("Plan / Todos"));
+        if todos.is_empty() {
+            todo_box = todo_box.child(div().text_xs().text_color(rgb(MUTED)).child("No todos yet. Use /plan or todo_write."));
+        } else {
+            for (status, content) in todos.into_iter().take(12) {
+                let (mark, color) = match status.as_str() {
+                    "done" => ("✓", GREEN),
+                    "in_progress" => ("•", YELLOW),
+                    _ => ("○", MUTED),
+                };
+                todo_box = todo_box.child(
+                    div().flex().flex_row().gap_2().items_start()
+                        .child(div().text_xs().text_color(rgb(color)).child(mark))
+                        .child(div().text_xs().text_color(rgb(TEXT)).child(content))
+                );
+            }
+        }
+
         col.child(
             div()
                 .id("rev-scroll")
@@ -191,7 +211,9 @@ impl RamboApp {
                 .flex_col()
                 .flex_1()
                 .overflow_y_scroll()
-                .child(diff_box),
+                .gap_3()
+                .child(diff_box)
+                .child(todo_box),
         )
     }
 
@@ -1022,6 +1044,18 @@ fn session_row_parts(file: &str) -> (String, String) {
     (short, when)
 }
 
+
+fn load_project_todos(project: &Path) -> Vec<(String, String)> {
+    let path = project.join(".rambo").join("todos.json");
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new(); };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new(); };
+    let Some(arr) = v.as_array() else { return Vec::new(); };
+    arr.iter().filter_map(|item| {
+        let content = item.get("content").and_then(|v| v.as_str())?.to_string();
+        let status = item.get("status").and_then(|v| v.as_str()).unwrap_or("pending").to_string();
+        Some((status, content))
+    }).collect()
+}
 fn settings_label(text: &'static str) -> Div {
     div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(text)
 }
