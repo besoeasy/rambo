@@ -561,7 +561,8 @@ impl RamboApp {
     fn chat_at_bottom(&self) -> bool {
         let off = self.chat_scroll.offset().y;
         let max = self.chat_scroll.max_offset().y;
-        off >= -max - gpui::px(48.)
+        // offset.y is 0 at top and -max at bottom.
+        max + off <= gpui::px(48.)
     }
 
     fn clear_chat(&mut self, cx: &mut Context<Self>) {

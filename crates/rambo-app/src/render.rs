@@ -541,6 +541,7 @@ impl RamboApp {
                 .flex_col()
                 .items_center()
                 .flex_1()
+                .min_h(px(0.))
                 .overflow_y_scroll()
                 .child(tlist),
         )
