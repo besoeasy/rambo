@@ -576,6 +576,53 @@ impl RamboApp {
                         } else {
                             div()
                         })
+                        .child(if !self.running && !self.next_steps.is_empty() {
+                            let mut steps = div().flex().flex_col().gap_1();
+                            for (i, step) in self.next_steps.iter().enumerate() {
+                                let label = step.label.clone();
+                                let rationale = step.rationale.clone();
+                                steps = steps.child(
+                                    div()
+                                        .id(ElementId::from(SharedString::from(format!("next-step-{i}"))))
+                                        .cursor_pointer()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .w_full()
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(px(10.))
+                                        .bg(rgb(PANEL2))
+                                        .border_1()
+                                        .border_color(rgb(BORDER))
+                                        .hover(|s| s.bg(rgb(HOVER)).border_color(rgb(BORDER_HI)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.use_next_step(i, cx);
+                                        }))
+                                        .child(
+                                            div().flex().flex_row().items_center().gap_2()
+                                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT)).child(label))
+                                                .child(div().flex_1())
+                                                .child(div().text_xs().text_color(rgb(MUTED)).child("Run ↵")),
+                                        )
+                                        .child(div().text_xs().text_color(rgb(MUTED)).child(rationale)),
+                                );
+                            }
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .mb_1()
+                                .p_2()
+                                .rounded(px(12.))
+                                .bg(rgb(PANEL))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child("Next steps"))
+                                .child(steps)
+                        } else {
+                            div()
+                        })
                         .child(
                             div()
                                 .flex()

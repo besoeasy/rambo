@@ -1,6 +1,7 @@
 mod actions;
 mod commands;
 mod diff;
+mod next_steps;
 mod files;
 mod gates;
 mod highlight;
@@ -73,6 +74,13 @@ pub enum ReviewTab {
     Review,
     Terminal,
     Thinking,
+}
+
+#[derive(Clone, Debug)]
+pub struct NextStep {
+    pub label: String,
+    pub prompt: String,
+    pub rationale: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -296,6 +304,8 @@ pub struct RamboApp {
     /// Prompt tokens of the most recent model request (context size),
     /// as opposed to usage_total which sums billed tokens over all turns.
     pub last_input_tokens: u64,
+    pub next_steps: Vec<NextStep>,
+    pub completed_next_steps: HashSet<String>,
 }
 
 impl RamboApp {
@@ -469,6 +479,8 @@ impl RamboApp {
             trust_banner_dismissed: false,
             usage_total,
             last_input_tokens,
+            next_steps: Vec::new(),
+            completed_next_steps: HashSet::new(),
         };
         if let Ok(rel) = std::env::var("RAMBO_OPEN_FILE") {
             if !rel.trim().is_empty() {
@@ -591,8 +603,7 @@ impl RamboApp {
                 }
             }
         }
-        let text = prompt_text;
-        let agent_text = commands::expand_mentions(&self.project, &self.files, &text);
+        let agent_text = commands::expand_mentions(&self.project, &self.files, &prompt_text);
         if self.running {
             match self.send_mode {
                 SendMode::Steer => {
@@ -621,12 +632,31 @@ impl RamboApp {
             cx.notify();
             return;
         }
+        self.clear_chat(cx);
+        self.start_agent_run(raw, agent_text, cx);
+    }
+
+    /// Send an explicit prompt (used by next-step buttons).
+    pub(crate) fn send_prompt_text(&mut self, text: String, cx: &mut Context<Self>) {
+        let raw = text.trim().to_string();
+        if raw.is_empty() || self.running {
+            if self.running {
+                self.status = "Agent is busy — wait or stop the run first".into();
+                cx.notify();
+            }
+            return;
+        }
+        let agent_text = commands::expand_mentions(&self.project, &self.files, &raw);
+        self.start_agent_run(raw, agent_text, cx);
+    }
+
+    fn start_agent_run(&mut self, display_text: String, agent_text: String, cx: &mut Context<Self>) {
         let _ = self.snapshots.snapshot("turn");
         self.snapshot_count = self.snapshots.list().len();
-        self.clear_chat(cx);
-        self.transcript.push(Item::User(raw.clone()));
+        self.clear_next_steps();
+        self.transcript.push(Item::User(display_text.clone()));
         if let Some(p) = self.session.path.clone() {
-            let title = raw.trim().lines().next().unwrap_or("").trim().chars().take(64).collect::<String>();
+            let title = display_text.trim().lines().next().unwrap_or("").trim().chars().take(64).collect::<String>();
             if !title.is_empty() && title != "/new" && title != "/clear" {
                 self.session_titles.entry(p).or_insert(title);
             }
@@ -860,11 +890,6 @@ impl RamboApp {
                 self.follow_tx = None;
                 self.run_handle = None;
                 self.current_prompt = None;
-                if self.edited {
-                    self.transcript.push(Item::Info(
-                        "Suggested next: verify with tests/build, split files over 500 lines, commit changes.".into(),
-                    ));
-                }
                 self.refresh_files();
                 self.refresh_changes();
                 self.status = format!(
@@ -872,6 +897,7 @@ impl RamboApp {
                     self.last_input_tokens,
                     self.usage_total.input_tokens, self.usage_total.output_tokens
                 );
+                self.generate_next_steps();
             }
             AgentEvent::Error(e) => {
                 self.finish_thinking();
