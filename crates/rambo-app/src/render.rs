@@ -329,18 +329,10 @@ impl RamboApp {
                     .child(truncate(&self.project.display().to_string(), 38))
                     .child(icon(ICON_CHEVRON_DOWN, MUTED, 12.)),
             )
-            .child(div().text_color(rgb(MUTED)).text_xs().child(session_name))
             .child(
-                btn("new-session-top", "+ New", PANEL2)
-                    .on_click(cx.listener(|this, _, _, cx| this.new_session(cx))),
-            )
-            .child(
-                btn("delete-session-top", "Delete", RED)
-                    .on_click(cx.listener(|this, _, _, cx| this.delete_current_session(cx))),
-            )
-            .child(
-                btn("open-folder-top", "Open folder", PANEL2)
-                    .on_click(cx.listener(|this, _, _, cx| this.browse_project(cx))),
+                div().flex().flex_col().gap(px(1.))
+                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT)).child(truncate(&session_name, 48)))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child("Current session"))
             )
             .child(div().flex_1())
             .child(

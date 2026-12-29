@@ -440,8 +440,13 @@ impl RamboApp {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Sessions"))
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Workspace"))
                             .child(div().flex_1())
+                            .child(
+                                btn("side-open-folder", "Open", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                                    this.browse_project(cx);
+                                })),
+                            )
                             .child(
                                 btn("side-new-session", "+ New", PANEL2).on_click(cx.listener(|this, _, _, cx| {
                                     this.new_session(cx);
