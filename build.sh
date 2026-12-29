@@ -1,104 +1,55 @@
 #!/usr/bin/env bash
-# Build the latest Rambo AppImage from the current tree.
+# Build the Rambo CLI binary.
 #
 # Usage:
-#   ./build.sh                  Build the AppImage for this machine's arch
-#   ./build.sh --arch aarch64   Build/stage for aarch64 (needs arm64 host,
-#                               qemu, or CARGO_TARGET_*_LINKER — see
-#                               packaging/build-appimage.sh)
-#   ./build.sh --pull           git pull --ff-only first (clean tree required)
-#   ./build.sh --skip-tools     Faster dev image without the bundled tools
-#   ./build.sh --fallback-host  Tool fallback for pack_tools.py (see packaging/)
-#
-# Env: ARCH=x86_64|aarch64 (overridden by --arch), CARGO_BUILD_TARGET,
-#      APPIMAGETOOL. Output: dist/Rambo-<version>-<arch>.AppImage (+ SHA256SUMS)
+#   ./build.sh            Release build -> target/release/rambo
+#   ./build.sh --debug    Debug build   -> target/debug/rambo
+#   ./build.sh --target X Build for target triple
 set -euo pipefail
-
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-PULL=0
-ARCH_ARG=""
-PASSTHRU=()
+MODE="release"
+TARGET=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --pull) PULL=1; shift ;;
+    --debug) MODE="debug"; shift ;;
+    --release) MODE="release"; shift ;;
+    --target) TARGET="$2"; shift 2 ;;
+    --target=*) TARGET="${1#*=}"; shift ;;
     -h|--help)
-      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
       exit 0 ;;
-    --arch) ARCH_ARG="$2"; PASSTHRU+=(--arch "$2"); shift 2 ;;
-    --arch=*) ARCH_ARG="${1#*=}"; PASSTHRU+=("$1"); shift ;;
-    --skip-tools|--fallback-host) PASSTHRU+=("$1"); shift ;;
     *) echo "build.sh: unknown argument $1 (try --help)" >&2; exit 2 ;;
   esac
 done
 
-# --- Optional: update to the latest committed code first -------------------
-if [ "$PULL" = "1" ]; then
-  echo "== git pull --ff-only"
-  git pull --ff-only
-fi
-
-# --- Toolchain preflight -----------------------------------------------------
-sys_libs_hint() {
-  [ -r /etc/os-release ] && . /etc/os-release 2>/dev/null || true
-  case "${ID:-} ${ID_LIKE:-}" in
-    *debian*|*ubuntu*|*linuxmint*)
-      echo "sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libfontconfig-dev libfreetype-dev" ;;
-    *fedora*|*rhel*|*centos*|*rocky*|*alma*)
-      echo "sudo dnf install -y gcc pkgconf-pkg-config libxkbcommon-devel wayland-devel fontconfig-devel freetype-devel" ;;
-    *arch*|*manjaro*)
-      echo "sudo pacman -S base-devel pkgconf libxkbcommon wayland fontconfig freetype2" ;;
-    *opensuse*|*sles*)
-      echo "sudo zypper install -y gcc pkg-config libxkbcommon-devel wayland-devel fontconfig-devel freetype-devel" ;;
-    *)
-      echo "install gcc + pkg-config and the xkbcommon/wayland/fontconfig/freetype -dev (or -devel) system packages (Wayland only)" ;;
-  esac
-}
 export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v cargo >/dev/null 2>&1; then
   echo "error: cargo not found in PATH — install Rust 1.85+ first: https://rustup.rs" >&2
   exit 1
 fi
-for tool in python3 curl; do
-  command -v "$tool" >/dev/null 2>&1 || {
-    echo "error: $tool not found in PATH (needed to fetch bundled tools/appimagetool)" >&2
-    echo "  install tools + system libs with: $(sys_libs_hint)" >&2
-    exit 1
-  }
-done
-if ! command -v cc >/dev/null 2>&1; then
-  echo "error: no C linker (cc) in PATH — release binary cannot link" >&2
-  echo "  install compiler + system libs with: $(sys_libs_hint)" >&2
-  exit 1
-fi
-# GPUI (Wayland only) links -lxkbcommon: the -dev symlinks/.pc files must
-# exist. Runtime libs alone fail at link time ("unable to find library
-# -lxkbcommon") — catch that here, before the long release compile.
-missing=""
-if ! command -v pkg-config >/dev/null 2>&1; then
-  missing=" pkg-config"
+
+ARGS=(build -p rambo-cli)
+if [ "$MODE" = "release" ]; then
+  ARGS+=(--release)
+  BIN_DIR="target/release"
 else
-  pkg-config --exists xkbcommon || missing="$missing xkbcommon"
+  BIN_DIR="target/debug"
 fi
-if [ -n "$missing" ]; then
-  echo "error: missing system libraries:$missing — GPUI binary cannot link (-lxkbcommon)" >&2
-  echo "  install compiler + system libs with: $(sys_libs_hint)" >&2
+if [ -n "$TARGET" ]; then
+  ARGS+=(--target "$TARGET")
+  BIN_DIR="target/$TARGET/$MODE"
+fi
+
+echo "== Building rambo ($MODE) $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+cargo "${ARGS[@]}"
+
+BIN="$ROOT/$BIN_DIR/rambo"
+if [ -x "$BIN" ]; then
+  echo "== Built: $BIN"
+  ls -lh "$BIN"
+else
+  echo "error: expected binary not found at $BIN" >&2
   exit 1
 fi
-
-# --- Architecture: explicit --arch / $ARCH, else this machine ----------------
-if [ -z "$ARCH_ARG" ]; then
-  case "${ARCH:-$(uname -m)}" in
-    x86_64|amd64) ARCH_ARG=x86_64 ;;
-    aarch64|arm64) ARCH_ARG=aarch64 ;;
-    *) echo "build.sh: unsupported machine arch $(uname -m) (pass --arch)" >&2; exit 2 ;;
-  esac
-  PASSTHRU+=(--arch "$ARCH_ARG")
-fi
-
-echo "== Building Rambo AppImage ($ARCH_ARG) from $(git rev-parse --short HEAD 2>/dev/null || echo unknown commit)"
-bash packaging/build-appimage.sh "${PASSTHRU[@]}"
-echo "== Built:"
-ls -lh "$ROOT"/dist/Rambo-*-"$ARCH_ARG".AppImage 2>/dev/null \
-  || echo "   (no AppImage packed — see packaging output above; AppDir is staged under dist/)"

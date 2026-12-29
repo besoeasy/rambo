@@ -6,7 +6,7 @@ members = [
     "crates/rambo-agent",
     "crates/rambo-tools",
     "crates/rambo-host",
-    "crates/rambo-app",
+    "crates/rambo-cli",
 ]
 
 [workspace.package]
