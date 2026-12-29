@@ -152,7 +152,7 @@ Linux-only; desktop integration is left to AppImageLauncher/Gear Lever
 | 15 | Python | **Bundle embeddable/relocatable Python** (python-build-standalone) for plugins/scripts |
 | 16 | Default project | Opens `/tmp/rambo` (created if missing) when no project is chosen; Open Project in Settings, drag-drop later, recents later. Supersedes the earlier `/tmp/besoeasy-rambo` default (migrated in `Settings::load`) |
 | 17 | GUI panels | Terminal, file showcase, file edit are Phase-1 workspace panels (GPUI components) |
-| 18 | Core instructions | Prefer tools + install missing; >500 lines ⇒ module/component; experiments in `/tmp`; after every edit, suggest next steps (§7) |
+| 18 | Core instructions | Prefer tools + install missing; >500 lines ⇒ module/component; experiments in `/tmp`; after every edit or task, list exactly 3 numbered next actions (§7) |
 | 19 | UI redesign (Codex-like, Variant C "Review Split") | **Pages, not one everything-at-once screen.** Slim icon rail switches whole pages (Chat, Files, Terminal, Changes, System, Tools, Settings). Chat page is split: centred transcript/composer left, permanent-but-collapsible Review pane right (Review diff with per-file Accept/Revert + snapshots, Terminal tab). Chosen 2026-12-28 from rendered mockups over Calm/Workbench/Palette-first and Codex Sidebar/Topbar alternatives |
 | 20 | Sessions under a project | **No session dangles alone.** Every session is created under exactly one canonical project directory (`~/.rambo/sessions/--<cwd>--/`, header `cwd` = project); failures fall back to the default project, never an unpersisted in-memory session. Picker groups sessions under their project (`list_projects`); opening a foreign-project session switches project context first |
 | 21 | Single agent only | **No subagents or agent presets** (removed 2026-12-28): one agent works sequentially, which stays conflict-free by construction. Supersedes the subagent/preset items in §1.2 "Rambo takes", §6.1 and Phase 2. File edits are additionally guarded by per-file marks (`rambo-tools::filelock`): marked before writing, held ≥5 s, cross-process via `<rambo_home>/locks/` + in-process registry, so two Rambo instances never edit the same file at once |
@@ -422,7 +422,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 3. **Use `/tmp/` for any code and experiments; keep the project directory
    clean.** Scratch work in `/tmp/rambo/<session>/`; large artifacts fall
    back to `~/.rambo/cache/` (tmpfs is RAM-sized).
-4. **After every edit, suggest what to do next** — concrete follow-ups
+4. **After every edit/task, list exactly 3 numbered next actions** — concrete follow-ups
    (run tests, split file, commit), rendered in the GUI as clickable chips.
 5. **Keep the host clean; containers over installs.** Prefer installed
    (bundled/host) tools and `/tmp/rambo/<session>/` scratch space. A

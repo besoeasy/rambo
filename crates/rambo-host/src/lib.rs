@@ -228,6 +228,8 @@ mod tests {
         assert!(p.contains("/tmp/rambo/<session>/"));
         assert!(p.contains("cannot be overridden"));
         assert!(p.contains("## Environment"));
+        assert!(p.contains("exactly 3 concrete next actions"));
+        assert!(p.contains("`1.`, `2.`, `3.`"));
         assert!(p.contains("- Podman:"));
     }
 
