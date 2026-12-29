@@ -28,6 +28,7 @@ use project::open_or_create_session;
 use rambo_session::{Session, list_sessions, session_dir};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
+use std::time::Instant;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -306,6 +307,13 @@ pub struct RamboApp {
     pub last_input_tokens: u64,
     pub next_steps: Vec<NextStep>,
     pub completed_next_steps: HashSet<String>,
+    pub run_started_at: Option<Instant>,
+    pub run_first_token_at: Option<Instant>,
+    pub run_output_chars: usize,
+    pub run_output_tokens_seen: u64,
+    pub last_tok_per_sec: f32,
+    pub last_ttft_ms: u64,
+    pub provider_speed: std::collections::HashMap<String, (f32, u64)>,
 }
 
 impl RamboApp {
@@ -481,6 +489,13 @@ impl RamboApp {
             last_input_tokens,
             next_steps: Vec::new(),
             completed_next_steps: HashSet::new(),
+            run_started_at: None,
+            run_first_token_at: None,
+            run_output_chars: 0,
+            run_output_tokens_seen: 0,
+            last_tok_per_sec: 0.0,
+            last_ttft_ms: 0,
+            provider_speed: std::collections::HashMap::new(),
         };
         if let Ok(rel) = std::env::var("RAMBO_OPEN_FILE") {
             if !rel.trim().is_empty() {
@@ -577,6 +592,60 @@ impl RamboApp {
         max + off <= gpui::px(48.)
     }
 
+    fn update_live_speed(&mut self) {
+        let Some(start) = self.run_first_token_at.or(self.run_started_at) else { return; };
+        let secs = start.elapsed().as_secs_f32().max(0.2);
+        let toks = (self.run_output_chars as f32 / 4.0).max(self.run_output_tokens_seen as f32);
+        if toks > 0.0 {
+            self.last_tok_per_sec = toks / secs;
+        }
+    }
+
+    fn tick_stream_status(&mut self) {
+        let speed = self.current_speed_label();
+        self.status = if speed.is_empty() {
+            format!("Working… · ctx {} · Σ{} in / {} out", self.last_input_tokens, self.usage_total.input_tokens, self.usage_total.output_tokens)
+        } else {
+            format!("Working… · {speed} · ctx {} · Σ{} in / {} out", self.last_input_tokens, self.usage_total.input_tokens, self.usage_total.output_tokens)
+        };
+    }
+
+    fn finalize_speed(&mut self) {
+        self.update_live_speed();
+        let key = format!("{}|{}", self.host.settings.resolve_base_url(), self.host.settings.model);
+        if self.last_tok_per_sec > 0.0 {
+            self.provider_speed.insert(key, (self.last_tok_per_sec, self.last_ttft_ms));
+        }
+    }
+
+    fn current_speed_label(&self) -> String {
+        if self.last_tok_per_sec <= 0.0 {
+            return String::new();
+        }
+        format!("{:.1} tok/s", self.last_tok_per_sec)
+    }
+
+    fn speed_rating_label(&self) -> String {
+        let t = self.last_tok_per_sec;
+        if t <= 0.0 {
+            return String::new();
+        }
+        let rating = if t >= 60.0 {
+            "fast"
+        } else if t >= 25.0 {
+            "good"
+        } else if t >= 10.0 {
+            "ok"
+        } else {
+            "slow"
+        };
+        format!(" ({rating})")
+    }
+
+    fn speed_rating_for(&self, tps: f32) -> &'static str {
+        if tps >= 60.0 { "fast" } else if tps >= 25.0 { "good" } else if tps >= 10.0 { "ok" } else { "slow" }
+    }
+
     fn clear_chat(&mut self, cx: &mut Context<Self>) {
         let state = self.chat_state.clone();
         let handle = self.window_handle;
@@ -665,6 +734,10 @@ impl RamboApp {
         self.running = true;
         self.edited = false;
         self.current_prompt = Some(agent_text.clone());
+        self.run_started_at = Some(Instant::now());
+        self.run_first_token_at = None;
+        self.run_output_chars = 0;
+        self.run_output_tokens_seen = 0;
         self.status = "Working…".into();
 
         let chain = self.host.settings.provider_chain(&self.host.paths);
@@ -749,7 +822,9 @@ impl RamboApp {
                 tool_calls: vec![],
             });
         }
-        self.status = "Stopped".into();
+        self.finalize_speed();
+        let speed = self.current_speed_label();
+        self.status = if speed.is_empty() { "Stopped".into() } else { format!("Stopped · {speed}") };
         cx.notify();
     }
 
@@ -777,6 +852,15 @@ impl RamboApp {
         match ev {
             AgentEvent::TextDelta(d) => {
                 self.finish_thinking();
+                if self.run_first_token_at.is_none() {
+                    self.run_first_token_at = Some(Instant::now());
+                    if let Some(start) = self.run_started_at {
+                        self.last_ttft_ms = start.elapsed().as_millis() as u64;
+                    }
+                }
+                self.run_output_chars += d.len();
+                self.update_live_speed();
+                self.tick_stream_status();
                 if let Some(Item::Assistant { text, streaming }) = self.transcript.last_mut() {
                     if *streaming {
                         text.push_str(&d);
@@ -834,6 +918,7 @@ impl RamboApp {
                 self.last_input_tokens = usage.input_tokens;
                 self.usage_total.input_tokens += usage.input_tokens;
                 self.usage_total.output_tokens += usage.output_tokens;
+                self.run_output_tokens_seen += usage.output_tokens;
                 // Persist per-turn usage so totals survive restarts and
                 // project/session switches (replayed by usage_totals).
                 let _ = self.session.append(rambo_session::EntryKind::Usage {
@@ -843,11 +928,21 @@ impl RamboApp {
                     input_tokens: usage.input_tokens,
                     output_tokens: usage.output_tokens,
                 });
-                self.status = format!(
-                    "Working… · ctx {} · Σ{} in / {} out",
-                    self.last_input_tokens,
-                    self.usage_total.input_tokens, self.usage_total.output_tokens
-                );
+                let speed = self.current_speed_label();
+                self.status = if speed.is_empty() {
+                    format!(
+                        "Working… · ctx {} · Σ{} in / {} out",
+                        self.last_input_tokens,
+                        self.usage_total.input_tokens, self.usage_total.output_tokens
+                    )
+                } else {
+                    format!(
+                        "Working… · {} · ctx {} · Σ{} in / {} out",
+                        speed,
+                        self.last_input_tokens,
+                        self.usage_total.input_tokens, self.usage_total.output_tokens
+                    )
+                };
             }
             AgentEvent::Message(msg) => {
                 match &msg {
@@ -892,11 +987,22 @@ impl RamboApp {
                 self.current_prompt = None;
                 self.refresh_files();
                 self.refresh_changes();
-                self.status = format!(
-                    "Done · ctx {} · Σ{} in / {} out",
-                    self.last_input_tokens,
-                    self.usage_total.input_tokens, self.usage_total.output_tokens
-                );
+                self.finalize_speed();
+                let speed = self.current_speed_label();
+                let rating = self.speed_rating_label();
+                self.status = if speed.is_empty() {
+                    format!(
+                        "Done · ctx {} · Σ{} in / {} out",
+                        self.last_input_tokens,
+                        self.usage_total.input_tokens, self.usage_total.output_tokens
+                    )
+                } else {
+                    format!(
+                        "Done · {speed}{rating} · ctx {} · Σ{} in / {} out",
+                        self.last_input_tokens,
+                        self.usage_total.input_tokens, self.usage_total.output_tokens
+                    )
+                };
                 self.generate_next_steps();
             }
             AgentEvent::Error(e) => {

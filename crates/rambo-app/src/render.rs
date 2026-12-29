@@ -424,10 +424,12 @@ impl RamboApp {
             .flex_row()
             .gap_1()
             .items_center()
-            .child(
-                pill("pill-model", format!("{} ▾", self.host.settings.model))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_model_picker(window, cx))),
-            )
+            .child({
+                let key = format!("{}|{}", self.host.settings.resolve_base_url(), self.host.settings.model);
+                let speed_note = self.provider_speed.get(&key).map(|(tps, _)| format!(" · {:.0}t/s {}", tps, self.speed_rating_for(*tps))).unwrap_or_default();
+                pill("pill-model", format!("{}{} ▾", self.host.settings.model, speed_note))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_model_picker(window, cx)))
+            })
             .child(
                 pill(
                     "pill-send-mode",
@@ -450,7 +452,13 @@ impl RamboApp {
             .child(auto_toggle)
             .child(div().flex_1())
             .child(send_btn);
-        let status = truncate(&self.status, 44);
+        let status = truncate(&self.status, 52);
+        let speed = if self.last_tok_per_sec > 0.0 {
+            let rating = if self.last_tok_per_sec >= 60.0 { "fast" } else if self.last_tok_per_sec >= 25.0 { "good" } else if self.last_tok_per_sec >= 10.0 { "ok" } else { "slow" };
+            format!("{:.1} tok/s · {rating}", self.last_tok_per_sec)
+        } else {
+            String::new()
+        };
         let tokens = format!(
             "ctx {} · Σ{} in / {} out",
             self.last_input_tokens, self.usage_total.input_tokens, self.usage_total.output_tokens
@@ -647,9 +655,10 @@ impl RamboApp {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap_2()
+                                .gap_3()
                                 .px_1()
                                 .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(status))
+                                .child(if speed.is_empty() { div() } else { div().px_2().py(px(2.)).rounded(px(6.)).bg(rgb(PANEL2)).border_1().border_color(rgb(BORDER)).font_family(MONO).text_xs().text_color(rgb(TEXT)).child(speed) })
                                 .child(div().font_family(MONO).text_xs().text_color(rgb(MUTED)).child(tokens)),
                         ),
                 ),

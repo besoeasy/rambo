@@ -230,6 +230,11 @@ impl RamboApp {
                     }))
                     .child(div().w(px(10.)).text_color(rgb(ACCENT)).child(if is_current { "●" } else { "" }))
                     .child(div().flex_1().font_family(MONO).text_xs().text_color(rgb(if is_sel || is_current { TEXT } else { MUTED })).child(id.clone()))
+                    .child({
+                        let key = format!("{}|{}", self.host.settings.resolve_base_url(), id);
+                        let note = self.provider_speed.get(&key).map(|(tps, _)| format!("{:.0} tok/s {}", tps, self.speed_rating_for(*tps))).unwrap_or_default();
+                        div().text_xs().text_color(rgb(MUTED)).child(note)
+                    })
                     .child(div().text_xs().text_color(rgb(ACCENT)).child(if is_current { "current" } else { "" })),
             );
         }
