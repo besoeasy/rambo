@@ -3,9 +3,11 @@
 
 mod app;
 mod commands;
+mod model_wizard;
 mod ui;
 
 use app::{AgentMode, App, AppAction, ConnectInfo, PermissionPrompt};
+use model_wizard::{ModelRoleExisting, ModelSaveInfo};
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -15,7 +17,7 @@ use futures_util::StreamExt;
 use rambo_agent::{Agent, AgentEvent, Tool, ToolContext, ToolResult};
 use rambo_ai::Message;
 use rambo_host::Host;
-use rambo_host::config::ProviderConfig;
+use rambo_host::config::{ModelRole, ProviderConfig, RoleModel};
 use rambo_host::permissions::{Decision, PermissionRule, classify_tool, decide};
 use rambo_session::{Session, list_sessions, session_dir, title_of};
 use ratatui::Terminal;
@@ -30,21 +32,67 @@ struct ActiveTurn {
     followup_tx: mpsc::UnboundedSender<String>,
 }
 
+fn model_label(host: &Host) -> String {
+    if !host.settings.has_provider() {
+        "no provider".into()
+    } else if !host.settings.has_model() {
+        "no model".into()
+    } else {
+        host.settings
+            .resolved_for_role(ModelRole::Balanced, &host.paths)
+            .map(|r| r.model)
+            .unwrap_or_else(|| "no model".into())
+    }
+}
+
+fn role_summary(host: &Host) -> String {
+    ModelRole::all()
+        .iter()
+        .filter_map(|r| {
+            host.settings
+                .roles
+                .get(*r)
+                .filter(|m| !m.model.trim().is_empty())
+                .map(|m| format!("{}={}", r.label(), m.model))
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+fn provider_name_from_url(base_url: &str, existing: &[ProviderConfig]) -> String {
+    let host = base_url
+        .split("://")
+        .nth(1)
+        .unwrap_or(base_url)
+        .split('/')
+        .next()
+        .unwrap_or("provider");
+    let base = if host.trim().is_empty() {
+        "Provider".to_string()
+    } else {
+        host.trim().to_string()
+    };
+    if !existing.iter().any(|p| p.name == base) {
+        return base;
+    }
+    let mut i = 2usize;
+    loop {
+        let name = format!("{base} #{i}");
+        if !existing.iter().any(|p| p.name == name) {
+            return name;
+        }
+        i += 1;
+    }
+}
+
 pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: bool) -> io::Result<()> {
     let project = super::resolve_project(project);
     let mut host = super::load_host(&project).await;
     let mut session = super::open_or_create_session(&project, &host.paths, session_path);
     let catalog = commands::build_commands(&host.prompts);
     let has_provider = host.settings.has_provider();
-    let model = if has_provider {
-        host.settings
-            .provider_chain(&host.paths)
-            .first()
-            .map(|p| p.model.clone())
-            .unwrap_or_else(|| host.settings.model.clone())
-    } else {
-        "no provider".into()
-    };
+    let has_model = host.settings.has_model();
+    let model = model_label(&host);
     let mut app = App::new(
         project.display().to_string(),
         model,
@@ -56,6 +104,9 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     if !has_provider {
         app.push_system("No provider configured. Run /connect to connect a provider.".into());
         app.status = "No provider — /connect".into();
+    } else if !has_model {
+        app.push_system("No model selected. Run /model to choose one.".into());
+        app.status = "No model — /model".into();
     }
 
     let (ask_tx, mut ask_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
@@ -99,7 +150,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &done_tx,
                                 &mut active_turn,
                                 yes,
-                            ),
+                            ).await,
                             AppAction::SubmitQueued(text) => handle_submit(
                                 text,
                                 true,
@@ -113,6 +164,12 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &done_tx,
                                 &mut active_turn,
                                 yes,
+                            ).await,
+                            AppAction::ModelSaved(info) => handle_model_save(
+                                info,
+                                &mut app,
+                                &mut agent,
+                                &mut host,
                             ),
                             AppAction::Connect(info) => handle_connect(
                                 info,
@@ -184,7 +241,7 @@ fn session_label(session: &Session) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_submit(
+async fn handle_submit(
     text: String,
     queued: bool,
     app: &mut App,
@@ -217,16 +274,42 @@ fn handle_submit(
                     app.push_system("Wait for the current turn before connecting a provider.".into());
                     return;
                 }
-                let chain = host.settings.provider_chain(&host.paths);
-                let top = chain.first();
-                let base = top
-                    .map(|p| p.base_url.clone())
-                    .unwrap_or_else(|| host.settings.base_url.clone());
-                let model = top
-                    .map(|p| p.model.clone())
-                    .unwrap_or_else(|| host.settings.model.clone());
-                let key = top.and_then(|p| p.api_key.clone()).unwrap_or_default();
-                app.start_connect(base, model, key);
+                let top = host.settings.active_provider();
+                app.start_connect(
+                    top.base_url.clone(),
+                    top.api_key.clone().unwrap_or_default(),
+                    top.effective_priority().to_string(),
+                );
+                return;
+            }
+            "model" => {
+                if app.busy {
+                    app.push_system("Wait for the current turn before choosing models.".into());
+                    return;
+                }
+                if !host.settings.has_provider() {
+                    app.push_system("No provider configured. Run /connect first.".into());
+                    return;
+                }
+                let provider = host.settings.active_provider();
+                let models = rambo_host::models::discover_models(
+                    &host.paths.root,
+                    &provider.base_url,
+                    provider.api_key.as_deref(),
+                )
+                .await;
+                let existing = ModelRole::all().map(|role| {
+                    host.settings
+                        .roles
+                        .get(role)
+                        .filter(|rm| !rm.model.trim().is_empty())
+                        .map(|rm| ModelRoleExisting {
+                            model: rm.model.clone(),
+                            context_size: rm.context_size,
+                            features: rm.features.clone(),
+                        })
+                });
+                app.start_model_wizard(provider.name, models, existing);
                 return;
             }
             "build" | "plan" => {
@@ -312,32 +395,38 @@ fn handle_connect(
     yes: bool,
 ) {
     let mut settings = host.settings.clone();
+    let base_url = info.base_url.clone();
+    let priority = info.priority;
     let existing = settings
         .providers
         .iter()
-        .enumerate()
-        .filter(|(_, p)| p.enabled)
-        .max_by_key(|(_, p)| p.effective_priority())
-        .map(|(i, _)| i)
-        .or_else(|| if settings.providers.is_empty() { None } else { Some(0) });
-    let base_url = info.base_url.clone();
-    let has_key = info.api_key.is_some();
-    if let Some(i) = existing {
+        .position(|p| p.base_url.trim_end_matches('/') == base_url.trim_end_matches('/'));
+    let provider_name = if let Some(i) = existing {
+        let old_name = settings.providers[i].name.clone();
+        let new_name = if old_name.trim().is_empty() {
+            provider_name_from_url(&base_url, &settings.providers)
+        } else {
+            old_name
+        };
         let p = &mut settings.providers[i];
-        p.base_url = info.base_url;
+        p.base_url = base_url.clone();
         p.api_key = info.api_key;
-        p.model = info.model;
+        p.priority = priority;
         p.enabled = true;
+        p.name = new_name.clone();
+        new_name
     } else {
+        let name = provider_name_from_url(&base_url, &settings.providers);
         settings.providers.push(ProviderConfig {
-            name: "Default".into(),
-            base_url: info.base_url,
+            name: name.clone(),
+            base_url: base_url.clone(),
             api_key: info.api_key,
-            model: info.model,
-            priority: 100,
+            model: String::new(),
+            priority,
             enabled: true,
         });
-    }
+        name
+    };
     settings.sync_legacy_from_primary();
     if let Err(e) = settings.save(&host.paths) {
         app.push_error(format!("Failed to save provider: {e}"));
@@ -345,20 +434,85 @@ fn handle_connect(
         return;
     }
     host.settings = rambo_host::Settings::load(&host.paths);
-    if let Some(a) = agent.as_mut() {
-        a.provider = super::provider_from_settings(host);
-        a.model = super::model_from_settings(host);
-    } else {
+    if agent.is_none() {
         *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone(), app.mode));
     }
-    app.model = super::model_from_settings(host);
+    if host.settings.has_model() {
+        if let Some(a) = agent.as_mut() {
+            let _ = super::configure_agent_for_role(host, ModelRole::Balanced, a);
+        }
+    }
+    app.model = model_label(host);
     app.status = "Ready".into();
-    app.push_system(format!(
-        "Connected: model {} at {} ({})",
-        app.model,
-        base_url,
-        if has_key { "API key saved" } else { "no API key" }
-    ));
+    if host.settings.has_model() {
+        app.push_system(format!(
+            "Connected provider {provider_name} at {base_url} (priority {priority})."
+        ));
+    } else {
+        app.push_system(format!(
+            "Connected provider {provider_name} at {base_url} (priority {priority}). Run /model to choose smart, balanced, and small models."
+        ));
+    }
+}
+
+fn handle_model_save(
+    info: ModelSaveInfo,
+    app: &mut App,
+    agent: &mut Option<Agent>,
+    host: &mut Host,
+) {
+    let mut settings = host.settings.clone();
+    let mut provider_name = info.provider.clone();
+    if !settings
+        .providers
+        .iter()
+        .any(|p| p.name == provider_name && p.enabled && !p.base_url.trim().is_empty())
+    {
+        provider_name = settings.active_provider().name;
+    }
+    settings.roles.set(
+        info.role,
+        Some(RoleModel {
+            provider: Some(provider_name.clone()),
+            model: info.model.clone(),
+            context_size: info.context_size,
+            features: info.features.clone(),
+        }),
+    );
+    if let Some(p) = settings.providers.iter_mut().find(|p| p.name == provider_name) {
+        if p.model.trim().is_empty() || info.role == ModelRole::Balanced {
+            p.model = info.model.clone();
+        }
+    }
+    settings.sync_legacy_from_primary();
+    if let Err(e) = settings.save(&host.paths) {
+        app.push_error(format!("Failed to save model: {e}"));
+        app.status = "Ready".into();
+        return;
+    }
+    host.settings = rambo_host::Settings::load(&host.paths);
+    if let Some(a) = agent.as_mut() {
+        let _ = super::configure_agent_for_role(host, ModelRole::Balanced, a);
+    }
+    app.model = model_label(host);
+    app.status = "Ready".into();
+    let mut msg = format!(
+        "Model {} set to {} via {}",
+        info.role.label(),
+        info.model,
+        provider_name
+    );
+    if let Some(c) = info.context_size {
+        msg.push_str(&format!(" (context {c})"));
+    }
+    if !info.features.is_empty() {
+        msg.push_str(&format!(" (features: {})", info.features.join(", ")));
+    }
+    app.push_system(msg);
+    let summary = role_summary(host);
+    if !summary.is_empty() {
+        app.push_system(format!("Active models: {summary}"));
+    }
 }
 
 fn send_busy(
@@ -437,14 +591,30 @@ fn start_turn(
         app.push_system("No provider configured. Run /connect to set one.".into());
         return;
     }
+    if !host.settings.has_model() {
+        app.push_system("No model selected. Run /model to choose one.".into());
+        return;
+    }
     let Some(mut a) = agent.take() else {
         app.push_system("Still running — wait for the current turn to finish.".into());
         return;
     };
+    let mode_str = match app.mode {
+        AgentMode::Build => "build",
+        AgentMode::Plan => "plan",
+    };
+    let Some((role, resolved)) =
+        super::configure_agent_for_prompt(host, &prompt, Some(mode_str), &mut a)
+    else {
+        *agent = Some(a);
+        app.push_system("No model selected. Run /model to choose one.".into());
+        return;
+    };
+    app.model = resolved.model.clone();
     let _ = session.append_message(Message::User { content: prompt.clone() });
     app.push_user(display);
     app.busy = true;
-    app.status = "Thinking…".into();
+    app.status = format!("Thinking… ({})", role.label());
     let ctx = host.ctx.clone();
     let tx = ev_tx.clone();
     let done = done_tx.clone();

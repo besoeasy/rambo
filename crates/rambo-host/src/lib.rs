@@ -9,6 +9,7 @@ pub mod permissions;
 pub mod plugins;
 pub mod prompt;
 pub mod prompts;
+pub mod routing;
 pub mod skills;
 pub mod snapshots;
 pub mod verify;

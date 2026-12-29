@@ -2,6 +2,7 @@
 //! inline permission modal.
 
 use crate::tui::app::{AgentMode, App, ConnectStep, Entry, EntryKind};
+use crate::tui::model_wizard::ModelStep;
 use ratatui::Frame;
 use ratatui::prelude::Stylize;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -16,10 +17,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         0
     };
+    let wizard_h = app
+        .model_wizard
+        .as_ref()
+        .map(|w| w.popup_height())
+        .unwrap_or(0);
+    let popup_h = suggest_h.max(wizard_h);
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
-        Constraint::Length(suggest_h),
+        Constraint::Length(popup_h),
         Constraint::Length(3),
         Constraint::Length(1),
     ])
@@ -27,8 +34,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     draw_header(frame, chunks[0], app);
     draw_transcript(frame, chunks[1], app);
-    if suggest_h > 0 {
-        draw_suggestions(frame, chunks[2], app);
+    if popup_h > 0 {
+        if wizard_h > 0 {
+            draw_model_picker(frame, chunks[2], app);
+        } else {
+            draw_suggestions(frame, chunks[2], app);
+        }
     }
     draw_composer(frame, chunks[3], app);
     draw_footer(frame, chunks[4], app);
@@ -166,12 +177,49 @@ fn draw_suggestions(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
+fn draw_model_picker(frame: &mut Frame, area: Rect, app: &App) {
+    let Some(wiz) = &app.model_wizard else {
+        return;
+    };
+    let items = wiz.options();
+    let visible = area.height.saturating_sub(2) as usize;
+    let start = wiz.selected.saturating_sub(visible.saturating_sub(1));
+    let mut lines = Vec::new();
+    for (i, item) in items.iter().enumerate().skip(start).take(visible) {
+        let selected = i == wiz.selected;
+        let prefix = if selected { "▶ " } else { "  " };
+        let style = if selected {
+            Style::new().fg(Color::Black).bg(Color::Yellow).bold()
+        } else {
+            Style::new().fg(Color::White)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(prefix, Style::new().fg(Color::Yellow)),
+            Span::styled(item.clone(), style),
+        ]));
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(Color::Yellow))
+        .title(wiz.popup_title());
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
 fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
     let (title, border) = if let Some(w) = &app.connect {
         let t = match w.step {
-            ConnectStep::BaseUrl => " /connect · Base URL (Enter next · Esc cancel) ",
+            ConnectStep::BaseUrl => " /connect · API URL (Enter next · Esc cancel) ",
             ConnectStep::ApiKey => " /connect · API key optional (Enter next · Esc cancel) ",
-            ConnectStep::Model => " /connect · Model (Enter save · Esc cancel) ",
+            ConnectStep::Priority => " /connect · Priority 1-1000 (Enter save · Esc cancel) ",
+        };
+        (t.to_string(), Color::Yellow)
+    } else if let Some(w) = &app.model_wizard {
+        let t = match w.step {
+            ModelStep::Role => " /model · Select role (↑/↓ Enter · Esc cancel) ",
+            ModelStep::PickModel => " /model · Select model (↑/↓ Enter · Esc cancel) ",
+            ModelStep::CustomModel => " /model · Custom model name (Enter next · Esc cancel) ",
+            ModelStep::ContextSize => " /model · Context size optional (e.g. 128000 or 128k) ",
+            ModelStep::Features => " /model · Features optional (comma-separated: tools,vision) ",
         };
         (t.to_string(), Color::Yellow)
     } else if app.busy {
@@ -202,7 +250,12 @@ fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
         raw
     };
     frame.render_widget(Paragraph::new(visible).block(block), area);
-    if app.permissions.is_empty() && inner.width > 0 && inner.height > 0 {
+    let picker_step = app
+        .model_wizard
+        .as_ref()
+        .map(|w| matches!(w.step, ModelStep::Role | ModelStep::PickModel))
+        .unwrap_or(false);
+    if app.permissions.is_empty() && !picker_step && inner.width > 0 && inner.height > 0 {
         let x = inner.x + app.cursor.saturating_sub(start) as u16;
         let max_x = inner.x + inner.width - 1;
         frame.set_cursor_position((x.min(max_x), inner.y));
@@ -221,8 +274,8 @@ fn fmt_tokens(n: u64) -> String {
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let busy = if app.busy { "[running] " } else { "" };
-    let hints = if app.connect.is_some() {
-        "Enter next · Esc cancel · Ctrl+U clear"
+    let hints = if app.connect.is_some() || app.model_wizard.is_some() {
+        "↑/↓ select · Enter next · Esc cancel · Ctrl+U clear"
     } else {
         "Enter send/steer · Alt+Enter queue · / commands · Tab complete · Shift+Tab mode · Ctrl+X quit"
     };

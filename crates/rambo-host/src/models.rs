@@ -2,7 +2,7 @@
 //! refreshed by `GET {base_url}/models` (OpenAI-compatible discovery).
 //! Keeps the model picker usable offline and across launches.
 
-use rambo_ai::ModelInfo;
+use rambo_ai::{ModelInfo, Provider};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -38,6 +38,26 @@ pub fn cached_models(cache: &ModelsCache, base_url: &str) -> Vec<String> {
         .get(base_url)
         .map(|list| list.iter().map(|m| m.id.clone()).collect())
         .unwrap_or_default()
+}
+
+/// Fetch `{base_url}/models`, update cache, and fall back to cached models.
+pub async fn discover_models(rambo_home: &Path, base_url: &str, api_key: Option<&str>) -> Vec<String> {
+    let provider = rambo_ai::OpenAiProvider::new(base_url, api_key.map(str::to_string));
+    let live = match tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        provider.list_models(),
+    )
+    .await
+    {
+        Ok(Ok(list)) => list.into_iter().map(|m| m.id).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let mut cache = load_models_cache(rambo_home);
+    if !live.is_empty() {
+        store_models(&mut cache, base_url, &live);
+        let _ = save_models_cache(rambo_home, &cache);
+    }
+    cached_models(&cache, base_url)
 }
 
 pub fn store_models(cache: &mut ModelsCache, base_url: &str, ids: &[String]) {

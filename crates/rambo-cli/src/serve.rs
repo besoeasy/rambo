@@ -219,6 +219,12 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
             runs.lock().unwrap().remove(&run_id2);
             return;
         }
+        if !host.settings.has_model() {
+            let _ = tx.send(serde_json::json!({"type":"error","error":"No model selected. Run /model in the Rambo TUI to choose one."}).to_string());
+            let _ = tx.send(serde_json::json!({"type":"done","final_text":""}).to_string());
+            runs.lock().unwrap().remove(&run_id2);
+            return;
+        }
         host.tools = wrap_tools(host.tools.clone(), host.settings.permissions.clone(), yes || host.settings.auto_approve, pending.clone(), tx.clone(), run_id2.clone());
         let mut sess = open_or_create(&project, &host.paths, session_path);
         let provider = provider_from_settings(&host);
@@ -226,6 +232,7 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
         let system = format!("{}\n\n## Active mode\n{}\n", host.system_prompt(), mode_instruction(mode.as_deref()));
         let mut agent = Agent::new(provider, model, system).with_tools(host.tools.clone());
         agent.verify = Some(Arc::new(rambo_host::verify::ProjectVerify::new(project.clone())));
+        let _ = super::configure_agent_for_prompt(&host, &prompt, mode.as_deref(), &mut agent);
         agent.messages = sess.context_messages();
         let (atx, mut arx) = mpsc::unbounded_channel::<AgentEvent>();
         let tx2 = tx.clone();

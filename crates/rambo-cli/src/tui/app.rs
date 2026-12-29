@@ -1,6 +1,7 @@
 //! TUI state, key handling, transcript bookkeeping and slash suggestions.
 
 use crate::tui::commands::{self, CommandItem};
+use crate::tui::model_wizard::{ModelSaveInfo, ModelWizard};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::VecDeque;
 use tokio::sync::oneshot;
@@ -15,14 +16,14 @@ pub struct PermissionPrompt {
 pub struct ConnectInfo {
     pub base_url: String,
     pub api_key: Option<String>,
-    pub model: String,
+    pub priority: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectStep {
     BaseUrl,
     ApiKey,
-    Model,
+    Priority,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,7 +52,7 @@ pub struct ConnectWizard {
     pub step: ConnectStep,
     pub base_url: String,
     pub api_key: String,
-    pub model: String,
+    pub priority: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +76,7 @@ pub enum AppAction {
     Submit(String),
     SubmitQueued(String),
     Connect(ConnectInfo),
+    ModelSaved(ModelSaveInfo),
     ToggleMode,
     Quit,
 }
@@ -96,6 +98,7 @@ pub struct App {
     pub auto_scroll: bool,
     pub permissions: VecDeque<PermissionPrompt>,
     pub connect: Option<ConnectWizard>,
+    pub model_wizard: Option<ModelWizard>,
     pub mode: AgentMode,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -121,6 +124,7 @@ impl App {
             auto_scroll: true,
             permissions: VecDeque::new(),
             connect: None,
+            model_wizard: None,
             mode: AgentMode::Build,
             input_tokens: 0,
             output_tokens: 0,
@@ -140,12 +144,12 @@ impl App {
         self.output_tokens = self.output_tokens.saturating_add(output_tokens);
     }
 
-    pub fn start_connect(&mut self, base_url: String, model: String, api_key: String) {
+    pub fn start_connect(&mut self, base_url: String, api_key: String, priority: String) {
         self.connect = Some(ConnectWizard {
             step: ConnectStep::BaseUrl,
             base_url: base_url.clone(),
             api_key,
-            model,
+            priority,
         });
         self.set_input_text(base_url);
         self.suggestions.clear();
@@ -153,11 +157,12 @@ impl App {
         self.selected = 0;
         self.status = "Connect: Base URL".into();
         self.push_system(
-            "Connect provider — enter Base URL, API key (optional), and model. Esc cancels.".into(),
+            "Connect provider — enter API URL, API key (optional), and priority (1-1000). Esc cancels."
+                .into(),
         );
     }
 
-    fn set_input_text(&mut self, text: String) {
+    pub(crate) fn set_input_text(&mut self, text: String) {
         self.input = text.chars().collect();
         self.cursor = self.input.len();
     }
@@ -213,6 +218,9 @@ impl App {
         }
         if self.connect.is_some() {
             return self.handle_connect_key(key);
+        }
+        if self.model_wizard.is_some() {
+            return self.handle_model_key(key);
         }
         if !self.permissions.is_empty() {
             return self.handle_permission_key(key);
@@ -376,25 +384,28 @@ impl App {
                 }
                 ConnectStep::ApiKey => {
                     let val = self.input_string().trim().to_string();
-                    let model = self
+                    let priority = self
                         .connect
                         .as_mut()
                         .map(|w| {
                             w.api_key = val;
-                            w.step = ConnectStep::Model;
-                            w.model.clone()
+                            w.step = ConnectStep::Priority;
+                            w.priority.clone()
                         })
                         .unwrap_or_default();
-                    self.set_input_text(model);
-                    self.status = "Connect: Model".into();
+                    self.set_input_text(priority);
+                    self.status = "Connect: Priority (1-1000)".into();
                     AppAction::None
                 }
-                ConnectStep::Model => {
+                ConnectStep::Priority => {
                     let val = self.input_string().trim().to_string();
-                    if val.is_empty() {
-                        self.push_error("Model is required.".into());
-                        return AppAction::None;
-                    }
+                    let parsed = match val.parse::<u16>() {
+                        Ok(n) if (1..=1000).contains(&n) => n,
+                        _ => {
+                            self.push_error("Priority must be a number from 1 to 1000.".into());
+                            return AppAction::None;
+                        }
+                    };
                     let Some(wiz) = self.connect.take() else {
                         return AppAction::None;
                     };
@@ -405,7 +416,7 @@ impl App {
                         } else {
                             Some(wiz.api_key)
                         },
-                        model: val,
+                        priority: parsed,
                     };
                     self.set_input_text(String::new());
                     self.suggestions.clear();
@@ -482,7 +493,7 @@ impl App {
             self.input.insert(self.cursor, c);
             self.cursor += 1;
         }
-        if self.connect.is_none() {
+        if self.connect.is_none() && self.model_wizard.is_none() {
             self.refresh_suggestions();
         }
     }

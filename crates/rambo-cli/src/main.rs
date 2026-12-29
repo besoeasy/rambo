@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use rambo_agent::{Agent, AgentEvent, Tool};
 use rambo_ai::{FallbackProvider, OpenAiProvider, Provider};
 use rambo_host::permissions::{classify_tool, decide, Decision};
+use rambo_host::config::{ModelRole, ResolvedModel};
 use rambo_host::{Host, Paths, Settings, TrustStore, default_project, ensure_project};
 use rambo_session::{Session, list_sessions, session_dir, title_of};
 use std::io::{self, Write};
@@ -82,6 +83,54 @@ fn provider_from_settings(host: &Host) -> Arc<dyn Provider> {
         })
         .collect();
     Arc::new(FallbackProvider::new(entries)) as Arc<dyn Provider>
+}
+
+fn provider_for_resolved(host: &Host, resolved: &ResolvedModel) -> Arc<dyn Provider> {
+    let selected = &resolved.provider;
+    let mut entries = vec![rambo_ai::ChainEntry {
+        name: selected.name.clone(),
+        model: resolved.model.clone(),
+        provider: Arc::new(OpenAiProvider::new(
+            selected.base_url.clone(),
+            selected.api_key.clone(),
+        )) as Arc<dyn Provider>,
+    }];
+    for p in host.settings.provider_chain(&host.paths) {
+        if p.base_url == selected.base_url && p.name == selected.name {
+            continue;
+        }
+        entries.push(rambo_ai::ChainEntry {
+            name: p.name,
+            model: p.model,
+            provider: Arc::new(OpenAiProvider::new(p.base_url, p.api_key)) as Arc<dyn Provider>,
+        });
+    }
+    Arc::new(FallbackProvider::new(entries)) as Arc<dyn Provider>
+}
+
+pub(crate) fn configure_agent_for_role(
+    host: &Host,
+    role: ModelRole,
+    agent: &mut Agent,
+) -> Option<ResolvedModel> {
+    let resolved = host.settings.resolved_for_role(role, &host.paths)?;
+    agent.provider = provider_for_resolved(host, &resolved);
+    agent.model = resolved.model.clone();
+    if let Some(ctx) = resolved.context_size {
+        agent.compact_after_tokens = ((ctx as usize * 3) / 5).max(4000);
+    }
+    Some(resolved)
+}
+
+pub(crate) fn configure_agent_for_prompt(
+    host: &Host,
+    prompt: &str,
+    mode: Option<&str>,
+    agent: &mut Agent,
+) -> Option<(ModelRole, ResolvedModel)> {
+    let role = rambo_host::routing::select_role(prompt, mode);
+    let resolved = configure_agent_for_role(host, role, agent)?;
+    Some((role, resolved))
 }
 
 fn model_from_settings(host: &Host) -> String {
@@ -215,9 +264,17 @@ async fn cmd_run(prompt: String, project: Option<PathBuf>, session: Option<PathB
         eprintln!("No provider configured. Run `rambo` and use /connect to set one.");
         return;
     }
+    if !host.settings.has_model() {
+        eprintln!("No model selected. Run `rambo` and use /model to choose one.");
+        return;
+    }
     host.tools = wrap_tools(host.tools.clone(), &host, yes || host.settings.auto_approve);
     let mut sess = open_or_create_session(&project, &host.paths, session);
     let mut agent = make_agent(&host, &project);
+    if configure_agent_for_prompt(&host, &prompt, Some("build"), &mut agent).is_none() {
+        eprintln!("No model selected. Run `rambo` and use /model to choose one.");
+        return;
+    }
     agent.messages = sess.context_messages();
     let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
     let printer = tokio::spawn(async move { while let Some(ev) = rx.recv().await { print_event(&ev); } });
