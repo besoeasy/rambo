@@ -7,7 +7,7 @@ use std::fs;
 use std::process::Command;
 
 pub const CANDIDATE_TOOLS: &[&str] = &[
-    "rg", "fd", "fdfind", "jq", "yq", "curl", "aria2c", "ffmpeg", "ffprobe", "sqlite3", "zstd",
+    "rg", "fd", "fdfind", "jq", "yq", "curl", "ffmpeg", "ffprobe", "sqlite3", "zstd",
     "bat", "pandoc", "python3", "git", "gh", "node", "npm", "bun", "cargo", "rustc", "go", "gcc",
     "clang", "clangd", "make", "cmake", "docker", "podman", "kubectl", "systemctl", "journalctl",
     "ss", "ip", "rust-analyzer", "gopls", "pyright", "tsc", "bash", "zsh", "fish", "nvim",
@@ -102,7 +102,6 @@ pub fn package_name(mgr: &str, tool: &str) -> String {
         "fd" => "fd-find",
         "bat" => "bat",
         "yq" => "yq",
-        "aria2c" => "aria2",
         "python3" => "python3",
         "ffmpeg" | "ffprobe" => "ffmpeg",
         "sqlite3" => "sqlite3",
@@ -115,7 +114,6 @@ pub fn package_name(mgr: &str, tool: &str) -> String {
         "rg" => "ripgrep",
         "fd" | "fdfind" => "fd-find",
         "bat" => "bat",
-        "aria2c" => "aria2",
         "sqlite3" => "sqlite",
         "7z" => "p7zip",
         _ => deb,
@@ -124,7 +122,6 @@ pub fn package_name(mgr: &str, tool: &str) -> String {
         "rg" => "ripgrep",
         "fd" | "fdfind" => "fd",
         "bat" => "bat",
-        "aria2c" => "aria2",
         "sqlite3" => "sqlite",
         "7z" => "p7zip",
         _ => deb,

@@ -350,7 +350,7 @@ Remaining (next steps):
 
 ### 6.2 Bundled toolbox (inside the AppImage, per arch)
 
-The 12 bundled tools, pinned in `packaging/tools.lock` (name, version, per-arch
+The 11 bundled tools, pinned in `packaging/tools.lock` (name, version, per-arch
 URL, sha256, license). Static release binaries preferred; source builds in
 the 22.04 container otherwise.
 
@@ -361,19 +361,18 @@ the 22.04 container otherwise.
 | 3 | `jq` | JSON processing in scripts/pipelines |
 | 4 | `yq` | YAML config edits (compose, k8s, systemd) |
 | 5 | `curl` | HTTP/API/downloads on bare systems |
-| 6 | `aria2c` | parallel downloads |
-| 7 | `ffmpeg` (+`ffprobe`) | media inspect/convert (LGPL static) |
-| 8 | `sqlite3` | local DB inspection |
-| 9 | `zstd` | fast compression/archives |
-| 10 | `bat` | readable file previews |
-| 11 | `pandoc` | document conversion |
-| 12 | `python3` | bundled python-build-standalone for plugins/scripts |
+| 6 | `ffmpeg` (+`ffprobe`) | media inspect/convert (LGPL static) |
+| 7 | `sqlite3` | local DB inspection |
+| 8 | `zstd` | fast compression/archives |
+| 9 | `bat` | readable file previews |
+| 10 | `pandoc` | document conversion |
+| 11 | `python3` | bundled python-build-standalone for plugins/scripts |
 
 Estimated total AppImage: **~140–180 MB per arch** (GPUI binary ~60, tools ~70, Python ~35). Everything else (`yt-dlp`, `git`, `gh`, LSP servers,
 `docker`, `make`, `7z`, …) is host-detected and shown on the GUI Tools page.
 
 - **PATH design:** two dirs — `bin/` *prepended* for agent commands
-  (rg, fd, jq, yq, curl, aria2c, ffmpeg, sqlite3, zstd, bat, pandoc), `bin/`
+  (rg, fd, jq, yq, curl, ffmpeg, sqlite3, zstd, bat, pandoc), `bin/`
   *appended* as fallback (`python3`) so project venvs/toolchains win. GUI
   terminals always get the untouched host `PATH` + login shell. Python plugins
   use the bundled interpreter explicitly.
@@ -589,7 +588,7 @@ Shipped in the default system prompt and mirrored from project `AGENTS.md`:
 | Scope (GUI + core + 30 tools + plugins) | Phased plan; Phase 1 ships a usable agent; toolbox grows via `tools.lock` |
 | GPUI binary links host graphics stack (Wayland/Vulkan) | exclude display-stack libs from AppDir; test matrix Arch/Fedora/Ubuntu × Wayland (smoke: headless cage, `WLR_BACKENDS=headless`) |
 | AppImage size | 12 curated tools (~150 MB); zsync deltas |
-| aarch64 tool availability (aria2/curl…) | Source builds in arm64 containers; per-tool sha256 gate in `tools.lock` |
+| aarch64 tool availability (curl…) | Source builds in arm64 containers; per-tool sha256 gate in `tools.lock` |
 | GPL/AGPL bundled tools (pandoc, Ghostscript) | License notices in AppDir + GUI; ffmpeg LGPL build chosen |
 | Python/ImageMagick relocation inside AppImage | Relocatable python-build-standalone layout; `MAGICK_CONFIGURE_PATH` in AppRun; bare-container tests |
 | Bundled python/node shadowing project toolchains | Two-bin-dir PATH (§6.2) |
