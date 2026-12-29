@@ -1,4 +1,4 @@
-use crate::util::{MAX_OUTPUT_BYTES, arg_str, truncate};
+use crate::util::{MAX_OUTPUT_BYTES, truncate};
 use rambo_agent::{Tool, ToolContext, ToolResult};
 use rambo_ai::ToolDef;
 use serde_json::{json, Value};

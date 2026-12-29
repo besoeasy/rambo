@@ -5,7 +5,6 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
@@ -62,7 +61,7 @@ pub fn find_root(file: &Path, markers: &[&str]) -> PathBuf {
 }
 
 struct LspConn {
-    child: Child,
+    _child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_id: u64,
@@ -77,7 +76,7 @@ impl LspConn {
         let mut child = cmd.spawn().map_err(|e| format!("spawn {}: {e}", spec.command))?;
         let stdin = child.stdin.take().ok_or("no stdin")?;
         let stdout = BufReader::new(child.stdout.take().ok_or("no stdout")?);
-        let mut c = Self { child, stdin, stdout, next_id: 1, pending_diags: HashMap::new() };
+        let mut c = Self { _child: child, stdin, stdout, next_id: 1, pending_diags: HashMap::new() };
         let root_uri = path_to_uri(root);
         let init = json!({
             "processId": std::process::id(),
