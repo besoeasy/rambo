@@ -214,7 +214,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let hints = if app.connect.is_some() {
         "Enter next · Esc cancel · Ctrl+U clear"
     } else {
-        "Enter send · / commands · Tab complete · Shift+Tab mode · PgUp/PgDn scroll · Ctrl+C quit"
+        "Enter send/steer · Alt+Enter queue · / commands · Tab complete · Shift+Tab mode · Ctrl+C quit"
     };
     let line = Line::from(vec![
         Span::styled(

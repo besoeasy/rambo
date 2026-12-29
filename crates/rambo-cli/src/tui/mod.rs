@@ -25,6 +25,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
+struct ActiveTurn {
+    steer_tx: mpsc::UnboundedSender<String>,
+    followup_tx: mpsc::UnboundedSender<String>,
+}
+
 pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: bool) -> io::Result<()> {
     let project = super::resolve_project(project);
     let mut host = super::load_host(&project).await;
@@ -56,6 +61,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Agent>();
 
     let mut agent = Some(make_tui_agent(&host, &project, yes, ask_tx.clone(), app.mode));
+    let mut active_turn: Option<ActiveTurn> = None;
 
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
@@ -80,6 +86,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                         match app.handle_key(key) {
                             AppAction::Submit(text) => handle_submit(
                                 text,
+                                false,
                                 &mut app,
                                 &mut agent,
                                 &mut session,
@@ -88,6 +95,21 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &ask_tx,
                                 &ev_tx,
                                 &done_tx,
+                                &mut active_turn,
+                                yes,
+                            ),
+                            AppAction::SubmitQueued(text) => handle_submit(
+                                text,
+                                true,
+                                &mut app,
+                                &mut agent,
+                                &mut session,
+                                &project,
+                                &host,
+                                &ask_tx,
+                                &ev_tx,
+                                &done_tx,
+                                &mut active_turn,
                                 yes,
                             ),
                             AppAction::Connect(info) => handle_connect(
@@ -131,6 +153,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                 {
                     let _ = session.append_message(Message::Assistant { content, tool_calls });
                 }
+                active_turn = None;
                 agent = Some(done_agent);
                 app.busy = false;
                 app.status = "Ready".into();
@@ -161,6 +184,7 @@ fn session_label(session: &Session) -> String {
 #[allow(clippy::too_many_arguments)]
 fn handle_submit(
     text: String,
+    queued: bool,
     app: &mut App,
     agent: &mut Option<Agent>,
     session: &mut Session,
@@ -169,6 +193,7 @@ fn handle_submit(
     ask_tx: &mpsc::UnboundedSender<PermissionPrompt>,
     ev_tx: &mpsc::UnboundedSender<AgentEvent>,
     done_tx: &mpsc::UnboundedSender<Agent>,
+    active_turn: &mut Option<ActiveTurn>,
     yes: bool,
 ) {
     if let Some((name, args)) = commands::parse_slash(&text) {
@@ -215,7 +240,9 @@ fn handle_submit(
                     return;
                 }
                 let task = args.trim().to_string();
-                start_turn(app, agent, session, host, ev_tx, done_tx, task.clone(), task);
+                start_turn(
+                    app, agent, session, host, ev_tx, done_tx, active_turn, task.clone(), task,
+                );
                 return;
             }
             "new" => {
@@ -251,13 +278,25 @@ fn handle_submit(
             _ => {
                 if let Some(template) = &cmd.template {
                     let prompt = rambo_host::prompts::expand(template, args);
-                    start_turn(app, agent, session, host, ev_tx, done_tx, text, prompt);
+                    if app.busy {
+                        send_busy(text, prompt, queued, app, session, active_turn);
+                    } else {
+                        start_turn(
+                            app, agent, session, host, ev_tx, done_tx, active_turn, text, prompt,
+                        );
+                    }
                 }
                 return;
             }
         }
     }
-    start_turn(app, agent, session, host, ev_tx, done_tx, text.clone(), text);
+    if app.busy {
+        send_busy(text.clone(), text, queued, app, session, active_turn);
+    } else {
+        start_turn(
+            app, agent, session, host, ev_tx, done_tx, active_turn, text.clone(), text,
+        );
+    }
 }
 
 fn handle_connect(
@@ -319,6 +358,39 @@ fn handle_connect(
     ));
 }
 
+fn send_busy(
+    display: String,
+    prompt: String,
+    queued: bool,
+    app: &mut App,
+    session: &mut Session,
+    active_turn: &Option<ActiveTurn>,
+) -> bool {
+    let Some(turn) = active_turn else {
+        app.push_system("No active turn is accepting messages.".into());
+        return false;
+    };
+    let sent = if queued {
+        turn.followup_tx.send(prompt.clone())
+    } else {
+        turn.steer_tx.send(prompt.clone())
+    };
+    if sent.is_err() {
+        app.push_system("Active turn is no longer accepting messages.".into());
+        return false;
+    }
+    let _ = session.append_message(Message::User { content: prompt });
+    app.push_user(display);
+    app.auto_scroll = true;
+    app.scroll_back = 0;
+    app.status = if queued {
+        "Queued follow-up".into()
+    } else {
+        "Steering current turn".into()
+    };
+    true
+}
+
 fn switch_mode(
     mode: AgentMode,
     app: &mut App,
@@ -354,6 +426,7 @@ fn start_turn(
     host: &Host,
     ev_tx: &mpsc::UnboundedSender<AgentEvent>,
     done_tx: &mpsc::UnboundedSender<Agent>,
+    active_turn: &mut Option<ActiveTurn>,
     display: String,
     prompt: String,
 ) {
@@ -372,8 +445,19 @@ fn start_turn(
     let ctx = host.ctx.clone();
     let tx = ev_tx.clone();
     let done = done_tx.clone();
+    let (steer_tx, steer_rx) = mpsc::unbounded_channel::<String>();
+    let (followup_tx, followup_rx) = mpsc::unbounded_channel::<String>();
+    *active_turn = Some(ActiveTurn { steer_tx, followup_tx });
     tokio::spawn(async move {
-        let _ = a.run(&prompt, &ctx, Some(&tx)).await;
+        let _ = a
+            .run_with_steering_and_followup(
+                &prompt,
+                &ctx,
+                Some(&tx),
+                Some(steer_rx),
+                Some(followup_rx),
+            )
+            .await;
         let _ = done.send(a);
     });
 }

@@ -11,7 +11,7 @@ Linux AI agent (CLI + local API). Uses OpenAI-compatible providers, tool-calling
 
 ## CLI
 
-Run `rambo` in a project directory to open the interactive chat TUI for that directory by default. The TUI streams tool calls, supports transcript scrolling, inline permission prompts, `/` slash-command autocomplete (built-ins plus `~/.rambo/prompts/*.md`), and BUILD/PLAN modes (`/build`, `/plan`, or Shift+Tab).
+Run `rambo` in a project directory to open the interactive chat TUI for that directory by default. The TUI streams tool calls, supports transcript scrolling, inline permission prompts, `/` slash-command autocomplete (built-ins plus `~/.rambo/prompts/*.md`), BUILD/PLAN modes (`/build`, `/plan`, or Shift+Tab), steering with Enter, and queued follow-ups with Alt+Enter.
 
 ```bash
 ./target/release/rambo                               # chat in current directory (use /connect to set a provider)

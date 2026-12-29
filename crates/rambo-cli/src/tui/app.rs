@@ -73,6 +73,7 @@ pub struct Entry {
 pub enum AppAction {
     None,
     Submit(String),
+    SubmitQueued(String),
     Connect(ConnectInfo),
     ToggleMode,
     Quit,
@@ -172,7 +173,7 @@ impl App {
         }
     }
 
-    fn submit_text(&mut self, text: String) -> AppAction {
+    fn submit_text(&mut self, text: String, queued: bool) -> AppAction {
         let text = text.trim().to_string();
         if text.is_empty() {
             return AppAction::None;
@@ -184,7 +185,11 @@ impl App {
         self.selected = 0;
         self.auto_scroll = true;
         self.scroll_back = 0;
-        AppAction::Submit(text)
+        if queued {
+            AppAction::SubmitQueued(text)
+        } else {
+            AppAction::Submit(text)
+        }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> AppAction {
@@ -199,18 +204,21 @@ impl App {
             return self.handle_permission_key(key);
         }
         match key.code {
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => {
+                if self.show_suggestions && !self.suggestions.is_empty() {
+                    self.accept_suggestion(false);
+                }
+                let text = self.input_string();
+                self.submit_text(text, true)
+            }
             KeyCode::Enter if self.show_suggestions && !self.suggestions.is_empty() => {
                 self.accept_suggestion(false);
                 let text = self.input_string();
-                self.submit_text(text)
+                self.submit_text(text, false)
             }
             KeyCode::Enter => {
-                if self.busy {
-                    self.push_system("Still running — wait for the current turn to finish.".into());
-                    return AppAction::None;
-                }
                 let text = self.input_string();
-                self.submit_text(text)
+                self.submit_text(text, false)
             }
             KeyCode::Tab => {
                 if self.show_suggestions {
