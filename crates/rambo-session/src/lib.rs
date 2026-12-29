@@ -173,6 +173,41 @@ impl Session {
         self.append(EntryKind::Message { message })
     }
 
+    pub fn append_usage(
+        &mut self,
+        kind: &str,
+        provider: &str,
+        model: &str,
+        input_tokens: u64,
+        output_tokens: u64,
+    ) -> Result<Entry, SessionError> {
+        self.append(EntryKind::Usage {
+            kind: kind.into(),
+            provider: provider.into(),
+            model: model.into(),
+            input_tokens,
+            output_tokens,
+        })
+    }
+
+    /// Total model usage recorded on the active branch of this session.
+    pub fn usage_totals(&self) -> (u64, u64) {
+        let mut input = 0u64;
+        let mut output = 0u64;
+        for e in self.path_to(None) {
+            if let EntryKind::Usage {
+                input_tokens,
+                output_tokens,
+                ..
+            } = &e.kind
+            {
+                input = input.saturating_add(*input_tokens);
+                output = output.saturating_add(*output_tokens);
+            }
+        }
+        (input, output)
+    }
+
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.id == id)
     }

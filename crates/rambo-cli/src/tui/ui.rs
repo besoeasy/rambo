@@ -209,6 +209,16 @@ fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
+fn fmt_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let busy = if app.busy { "[running] " } else { "" };
     let hints = if app.connect.is_some() {
@@ -216,11 +226,22 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         "Enter send/steer · Alt+Enter queue · / commands · Tab complete · Shift+Tab mode · Ctrl+C quit"
     };
+    let tok_color = if app.input_tokens + app.output_tokens > 0 {
+        Color::Cyan
+    } else {
+        Color::DarkGray
+    };
+    let tokens = format!(
+        "tok ↑{} ↓{}  ",
+        fmt_tokens(app.input_tokens),
+        fmt_tokens(app.output_tokens)
+    );
     let line = Line::from(vec![
         Span::styled(
             format!(" {busy}{}  ", app.status),
             Style::new().fg(if app.busy { Color::Yellow } else { Color::DarkGray }),
         ),
+        Span::styled(tokens, Style::new().fg(tok_color)),
         Span::styled(hints, Style::new().fg(Color::DarkGray)),
     ]);
     frame.render_widget(Paragraph::new(line), area);

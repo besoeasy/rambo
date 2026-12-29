@@ -51,6 +51,8 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
         session_label(&session),
         catalog,
     );
+    let (tokens_in, tokens_out) = session.usage_totals();
+    app.set_usage(tokens_in, tokens_out);
     if !has_provider {
         app.push_system("No provider configured. Run /connect to connect a provider.".into());
         app.status = "No provider — /connect".into();
@@ -138,11 +140,11 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                     None => break,
                 }
             }
-            Some(ev) = ev_rx.recv() => apply_agent_event(&mut app, ev),
+            Some(ev) = ev_rx.recv() => apply_agent_event(&mut app, &mut session, ev),
             Some(req) = ask_rx.recv() => app.enqueue_permission(req),
             Some(done_agent) = done_rx.recv() => {
                 while let Ok(ev) = ev_rx.try_recv() {
-                    apply_agent_event(&mut app, ev);
+                    apply_agent_event(&mut app, &mut session, ev);
                 }
                 if let Some(Message::Assistant { content, tool_calls }) = done_agent
                     .messages
@@ -256,6 +258,7 @@ fn handle_submit(
                 });
                 *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone(), app.mode));
                 app.session = session_label(session);
+                app.set_usage(0, 0);
                 app.clear_transcript();
                 app.push_system(format!("New session: {}", app.session));
                 return;
@@ -473,9 +476,19 @@ fn push_help(app: &mut App) {
     ));
 }
 
-fn apply_agent_event(app: &mut App, ev: AgentEvent) {
+fn apply_agent_event(app: &mut App, session: &mut Session, ev: AgentEvent) {
     match ev {
         AgentEvent::TextDelta(d) => app.assistant_delta(&d),
+        AgentEvent::TurnEnd { usage } => {
+            app.add_usage(usage.input_tokens, usage.output_tokens);
+            let _ = session.append_usage(
+                "turn",
+                "default",
+                &app.model,
+                usage.input_tokens,
+                usage.output_tokens,
+            );
+        }
         AgentEvent::ThinkingDelta(_) => app.status = "Thinking…".into(),
         AgentEvent::ToolStart { id, name, .. } => {
             app.status = format!("Tool {name}");

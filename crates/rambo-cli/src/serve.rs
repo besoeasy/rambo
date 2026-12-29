@@ -241,6 +241,7 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
                     AgentEvent::Done { final_text } => serde_json::json!({"type":"done","final_text":final_text}),
                     AgentEvent::Error(e) => serde_json::json!({"type":"error","error":e}),
                     AgentEvent::Compacted { before_tokens, after_tokens } => serde_json::json!({"type":"compacted","before":before_tokens,"after":after_tokens}),
+                    AgentEvent::TurnEnd { usage } => serde_json::json!({"type":"turn_end","input_tokens":usage.input_tokens,"output_tokens":usage.output_tokens}),
                     _ => continue,
                 };
                 let _ = tx2.send(payload.to_string());

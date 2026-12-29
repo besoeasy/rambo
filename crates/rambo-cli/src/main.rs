@@ -111,6 +111,7 @@ fn print_event(ev: &AgentEvent) {
         AgentEvent::ProviderFallback { from, to, error } => eprintln!("[fallback] {from} -> {to} ({error})"),
         AgentEvent::VerifyFailed(msg) => eprintln!("[verify] {msg}"),
         AgentEvent::Compacted { before_tokens, after_tokens } => eprintln!("[context] compacted {before_tokens} -> {after_tokens}"),
+        AgentEvent::TurnEnd { usage } => eprintln!("[tokens] input={} output={}", usage.input_tokens, usage.output_tokens),
         AgentEvent::Error(e) => eprintln!("[error] {e}"),
         AgentEvent::Done { .. } => println!(),
         _ => {}

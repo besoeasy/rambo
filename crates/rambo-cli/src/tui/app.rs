@@ -97,6 +97,8 @@ pub struct App {
     pub permissions: VecDeque<PermissionPrompt>,
     pub connect: Option<ConnectWizard>,
     pub mode: AgentMode,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
     pub should_quit: bool,
 }
 
@@ -120,10 +122,22 @@ impl App {
             permissions: VecDeque::new(),
             connect: None,
             mode: AgentMode::Build,
+            input_tokens: 0,
+            output_tokens: 0,
             should_quit: false,
         };
         app.push_system("Type a prompt, or / for commands. Tab completes, Ctrl+C exits.".into());
         app
+    }
+
+    pub fn set_usage(&mut self, input_tokens: u64, output_tokens: u64) {
+        self.input_tokens = input_tokens;
+        self.output_tokens = output_tokens;
+    }
+
+    pub fn add_usage(&mut self, input_tokens: u64, output_tokens: u64) {
+        self.input_tokens = self.input_tokens.saturating_add(input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(output_tokens);
     }
 
     pub fn start_connect(&mut self, base_url: String, model: String, api_key: String) {
