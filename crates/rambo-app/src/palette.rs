@@ -332,6 +332,7 @@ impl RamboApp {
             .bg(rgb(POPOVER))
             .border_1()
             .border_color(rgb(BORDER_HI))
+            .shadow(shadow_popover())
             .child(
                 div()
                     .flex()

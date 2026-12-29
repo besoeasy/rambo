@@ -1,7 +1,8 @@
 use crate::icons::icon;
 use gpui::prelude::*;
 use gpui::{
-    Div, ElementId, FontWeight, HighlightStyle, InteractiveElement, SharedString, Stateful, StyleRefinement, div, px, rems, rgb,
+    BoxShadow, Div, ElementId, FontWeight, HighlightStyle, InteractiveElement, SharedString, Stateful,
+    StyleRefinement, div, hsla, point, px, rems, rgb,
 };
 use gpui_component::text::TextViewStyle;
 
@@ -27,6 +28,41 @@ pub(crate) const YELLOW: u32 = 0xd4952a;
 pub(crate) const RED: u32 = 0xda5b4a;
 pub(crate) const USER_BG: u32 = 0x2d1c12;
 pub(crate) const USER_BORDER: u32 = 0x3d2a1e;
+
+/// Bundled fonts (assets/fonts, loaded at startup in main.rs).
+pub(crate) const SANS: &str = "Geist";
+pub(crate) const MONO: &str = "Geist Mono";
+
+pub(crate) fn shadow_raised() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: hsla(0., 0., 0., 0.26),
+            offset: point(px(0.), px(8.)),
+            blur_radius: px(24.),
+            spread_radius: px(-8.),
+            inset: false,
+        },
+    ]
+}
+
+pub(crate) fn shadow_popover() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: hsla(0., 0., 0., 0.45),
+            offset: point(px(0.), px(18.)),
+            blur_radius: px(44.),
+            spread_radius: px(-10.),
+            inset: false,
+        },
+        BoxShadow {
+            color: hsla(0., 0., 0., 0.22),
+            offset: point(px(0.), px(2.)),
+            blur_radius: px(6.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+    ]
+}
 
 /// Spacing scale (px): use for page padding / gaps instead of ad-hoc
 /// values — 4 (XS, icon-label), 8 (SM, rows), 12 (MD, page padding),
@@ -246,7 +282,7 @@ pub(crate) fn vt_line(row: &crate::terminal::VtRow) -> Div {
         text.push(' ');
     }
     let mut style = gpui::TextStyle::default();
-    style.font_family = "monospace".into();
+    style.font_family = MONO.into();
     style.color = rgb(TEXT).into();
     style.font_size = px(13.).into();
     style.white_space = gpui::WhiteSpace::Nowrap;

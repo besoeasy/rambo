@@ -2,6 +2,7 @@
 //! pane, the sessions-by-project picker, and the Settings page
 //! (extracted from the old always-on sidebar).
 
+use crate::icons::*;
 use crate::project::changed_files;
 use crate::theme::*;
 use crate::{Item, Page, ProviderField, RamboApp, ReviewTab};
@@ -56,7 +57,7 @@ impl RamboApp {
         div()
             .flex()
             .flex_col()
-            .w(px(400.))
+            .w(px(360.))
             .h_full()
             .bg(rgb(PANEL))
             .border_l_1()
@@ -121,7 +122,7 @@ impl RamboApp {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .font_family("monospace")
+                        .font_family(MONO)
                         .text_xs()
                         .text_color(rgb(TEXT))
                         .child(SharedString::from(rel.clone())),
@@ -298,6 +299,165 @@ impl RamboApp {
         col
     }
 
+    /// Persistent session sidebar on the Chat page (OpenChamber-style shell).
+    pub(crate) fn render_chat_sidebar(&mut self, cx: &mut Context<Self>) -> Div {
+        let mut projects = list_projects(&self.host.paths.root);
+        let current = self.project.clone();
+        let default = default_project();
+        projects.sort_by_key(|(p, _)| {
+            if *p == current {
+                0
+            } else if *p == default {
+                1
+            } else {
+                2
+            }
+        });
+        let active_path = self.session.path.clone();
+        let mut list = div()
+            .id("side-sessions")
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .flex_1()
+            .overflow_y_scroll()
+            .px_2()
+            .py_2();
+        if projects.is_empty() {
+            list = list.child(
+                div()
+                    .px_2()
+                    .py_2()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("No sessions yet — send a message to start one."),
+            );
+        }
+        for (proj, sessions) in projects {
+            let is_current_project = proj == current;
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .pt_2()
+                    .pb_1()
+                    .child(icon(ICON_FOLDER, MUTED, 12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_family(MONO)
+                            .text_xs()
+                            .text_color(rgb(if is_current_project { TEXT } else { MUTED }))
+                            .child(truncate(&proj.display().to_string(), 28)),
+                    )
+                    .when(is_current_project, |d| {
+                        d.child(div().w(px(5.)).h(px(5.)).rounded_md().bg(rgb(ACCENT)))
+                    }),
+            );
+            for s in sessions.into_iter().take(80) {
+                let name = s.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let (label, when) = session_row_parts(&name);
+                let is_active = active_path.as_ref() == Some(&s);
+                let spath = s.clone();
+                let dpath = s.clone();
+                list = list.child(
+                    div()
+                        .id(ElementId::from(SharedString::from(format!("sess-side-{name}"))))
+                        .cursor_pointer()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py_2()
+                        .rounded(px(9.))
+                        .bg(rgb(if is_active { PANEL2 } else { PANEL }))
+                        .border_1()
+                        .border_color(rgb(if is_active { BORDER_HI } else { PANEL }))
+                        .hover(|s| s.bg(rgb(PANEL2)).border_color(rgb(BORDER)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.show_sessions = false;
+                            this.open_session(spath.clone(), cx);
+                        }))
+                        .child(
+                            div()
+                                .w(px(6.))
+                                .h(px(6.))
+                                .rounded_md()
+                                .bg(rgb(if is_active { ACCENT } else { BORDER_HI })),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(if is_active { TEXT } else { 0xc4bfb4 }))
+                                        .child(label),
+                                )
+                                .child(div().text_xs().text_color(rgb(MUTED)).child(when)),
+                        )
+                        .child(
+                            btn(
+                                ElementId::from(SharedString::from(format!("sess-side-del-{name}"))),
+                                "×",
+                                PANEL2,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.delete_session(dpath.clone(), cx);
+                            })),
+                        ),
+                );
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .w(px(244.))
+            .h_full()
+            .bg(rgb(PANEL))
+            .border_r_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_3()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Sessions"))
+                            .child(div().flex_1())
+                            .child(
+                                btn("side-new-session", "+ New", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                                    this.new_session(cx);
+                                })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(truncate(&self.project.display().to_string(), 30)),
+                    ),
+            )
+            .child(list)
+    }
+
     /// Sessions grouped under their owning project. Opening one also
     /// switches project context when it belongs to another project.
     pub(crate) fn render_session_picker(&mut self, cx: &mut Context<Self>) -> Div {
@@ -351,7 +511,7 @@ impl RamboApp {
                 .px_1()
                 .child(
                     div()
-                        .font_family("monospace")
+                        .font_family(MONO)
                         .text_xs()
                         .text_color(rgb(MUTED))
                         .child(truncate(&proj.display().to_string(), 46)),
@@ -406,7 +566,7 @@ impl RamboApp {
                                     this.open_session(spath.clone(), cx);
                                 }))
                                 .child(div().w(px(8.)).text_color(rgb(if is_active { ACCENT } else { MUTED })).child(if is_active { "●" } else { "○" }))
-                                .child(div().flex_1().font_family("monospace").text_xs().child(SharedString::from(truncate(&name, 44)))),
+                                .child(div().flex_1().font_family(MONO).text_xs().child(SharedString::from(truncate(&name, 44)))),
                         )
                         .child(
                             btn(ElementId::from(SharedString::from(format!("sess-del-{name}"))), "×", PANEL2)
@@ -747,7 +907,7 @@ impl RamboApp {
                         .bg(rgb(DARK))
                         .border_1()
                         .border_color(rgb(BORDER))
-                        .font_family("monospace")
+                        .font_family(MONO)
                         .text_xs()
                         .child(lines(prompt, 500)),
                 )
@@ -804,7 +964,7 @@ impl RamboApp {
                         .border_1()
                         .border_color(rgb(BORDER))
                         .child(div().text_xs().text_color(rgb(MUTED)).child(label.clone()))
-                        .child(div().font_family("monospace").text_color(rgb(TEXT)).child(truncate(value, 24))),
+                        .child(div().font_family(MONO).text_color(rgb(TEXT)).child(truncate(value, 24))),
                 );
             }
             tiles = tiles.child(row);
@@ -843,6 +1003,18 @@ impl RamboApp {
     }
 }
 
+fn session_row_parts(file: &str) -> (String, String) {
+    let stem = file.strip_suffix(".jsonl").unwrap_or(file);
+    let (ts, id) = stem.rsplit_once('_').unwrap_or((stem, stem));
+    let short = format!("session {}", id.chars().take(8).collect::<String>());
+    let when = if ts.len() >= 15 {
+        format!("{}-{} · {}:{}", &ts[4..6], &ts[6..8], &ts[9..11], &ts[11..13])
+    } else {
+        ts.to_string()
+    };
+    (short, when)
+}
+
 fn settings_label(text: &'static str) -> Div {
     div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(text)
 }
@@ -857,6 +1029,7 @@ fn settings_card(title: &'static str, description: &str, body: Div) -> Div {
         .bg(rgb(PANEL))
         .border_1()
         .border_color(rgb(BORDER))
+        .shadow(shadow_raised())
         .child(
             div()
                 .flex()

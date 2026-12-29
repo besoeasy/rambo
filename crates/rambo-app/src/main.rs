@@ -918,11 +918,17 @@ fn main() {
     let project_for_closure = project.clone();
 
     application().run(move |cx: &mut App| {
+        let _ = cx.text_system().add_fonts(vec![
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Geist.ttf")),
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/GeistMono.ttf")),
+        ]);
         gpui_component::init(cx);
         // Match our dark palette and density so component inputs, menus and
         // markdown render inside the app rather than a stock light theme.
         gpui_component::theme::Theme::change(gpui_component::theme::ThemeMode::Dark, None, cx);
         gpui_component::theme::Theme::update(cx, |t| {
+            t.font_family = theme::SANS.into();
+            t.mono_font_family = theme::MONO.into();
             t.font_size = px(14.);
             t.mono_font_size = px(13.);
             t.radius = px(9.);

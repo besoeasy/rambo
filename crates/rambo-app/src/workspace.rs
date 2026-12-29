@@ -101,11 +101,11 @@ impl RamboApp {
                     .bg(rgb(PANEL))
                     .border_t_1()
                     .border_color(rgb(BORDER))
-                    .child(div().font_family("monospace").text_color(rgb(MUTED)).child("$"))
+                    .child(div().font_family(MONO).text_color(rgb(MUTED)).child("$"))
                     .child(
                         div()
                             .flex_1()
-                            .font_family("monospace")
+                            .font_family(MONO)
                             .text_color(rgb(TEXT))
                             .child(format!("{}▌", self.terminal_input)),
                     ),
@@ -335,7 +335,7 @@ impl RamboApp {
                 .bg(rgb(DARK))
                 .border_1()
                 .border_color(rgb(BORDER))
-                .font_family("monospace")
+                .font_family(MONO)
                 .text_xs()
                 .text_color(rgb(MUTED))
                 .child(lines(&self.host.diagnostics.join("\n"), 20))
@@ -419,7 +419,7 @@ impl RamboApp {
                     .bg(rgb(PANEL2))
                     .border_1()
                     .border_color(rgb(BORDER))
-                    .font_family("monospace")
+                    .font_family(MONO)
                     .text_xs()
                     .text_color(rgb(TEXT))
                     .child(name.clone()),
@@ -506,7 +506,7 @@ fn tool_row(t: &rambo_tools::system::HostTool) -> Div {
         .py_2()
         .border_b_1()
         .border_color(rgb(PANEL2))
-        .child(div().w(px(120.)).font_family("monospace").text_xs().text_color(rgb(TEXT)).child(t.name.clone()))
+        .child(div().w(px(120.)).font_family(MONO).text_xs().text_color(rgb(TEXT)).child(t.name.clone()))
         .child(
             div()
                 .text_xs()
@@ -527,7 +527,7 @@ fn tool_row(t: &rambo_tools::system::HostTool) -> Div {
         .child(
             div()
                 .flex_1()
-                .font_family("monospace")
+                .font_family(MONO)
                 .text_xs()
                 .text_color(rgb(MUTED))
                 .child(truncate(&t.path, 70)),
@@ -544,6 +544,7 @@ fn system_card(title: &'static str, description: &str, body: Div) -> Div {
         .bg(rgb(PANEL))
         .border_1()
         .border_color(rgb(BORDER))
+        .shadow(shadow_raised())
         .child(
             div()
                 .flex()
@@ -584,7 +585,7 @@ fn system_row(label: &'static str, value: &str, mono: bool) -> Div {
         .child(
             div()
                 .flex_1()
-                .when(mono, |d| d.font_family("monospace").text_xs())
+                .when(mono, |d| d.font_family(MONO).text_xs())
                 .text_color(rgb(TEXT))
                 .child(value.to_string()),
         )

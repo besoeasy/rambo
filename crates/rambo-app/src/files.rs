@@ -348,7 +348,7 @@ impl RamboApp {
                     })
                     .collect();
                 let mut style = gpui::TextStyle::default();
-                style.font_family = "monospace".into();
+                style.font_family = MONO.into();
                 style.color = rgb(TEXT).into();
                 style.font_size = px(13.).into();
                 style.white_space = gpui::WhiteSpace::Nowrap;

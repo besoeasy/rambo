@@ -229,7 +229,7 @@ impl RamboApp {
                         this.select_model(click_id.clone(), window, cx);
                     }))
                     .child(div().w(px(10.)).text_color(rgb(ACCENT)).child(if is_current { "●" } else { "" }))
-                    .child(div().flex_1().font_family("monospace").text_xs().text_color(rgb(if is_sel || is_current { TEXT } else { MUTED })).child(id.clone()))
+                    .child(div().flex_1().font_family(MONO).text_xs().text_color(rgb(if is_sel || is_current { TEXT } else { MUTED })).child(id.clone()))
                     .child(div().text_xs().text_color(rgb(ACCENT)).child(if is_current { "current" } else { "" })),
             );
         }
@@ -243,6 +243,7 @@ impl RamboApp {
             .bg(rgb(POPOVER))
             .border_1()
             .border_color(rgb(BORDER_HI))
+            .shadow(shadow_popover())
             .child(
                 div()
                     .flex()

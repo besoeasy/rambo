@@ -68,7 +68,7 @@ pub(crate) fn render_diff_card(project: &Path, rel: &str, max_lines: usize) -> D
                 .child(
                     div()
                         .flex_1()
-                        .font_family("monospace")
+                        .font_family(MONO)
                         .text_xs()
                         .text_color(rgb(TEXT))
                         .child(rel.to_string()),

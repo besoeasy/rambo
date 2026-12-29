@@ -122,10 +122,10 @@ impl RamboApp {
                     );
                 if expanded {
                     card = card
-                        .child(div().px_2().font_family("monospace").text_xs().text_color(rgb(MUTED)).child(truncate(args, 300)))
+                        .child(div().px_2().font_family(MONO).text_xs().text_color(rgb(MUTED)).child(truncate(args, 300)))
                         .child(
                             div().p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
-                                .font_family("monospace").text_xs()
+                                .font_family(MONO).text_xs()
                                 .child(lines(output, 25)),
                         );
                 }
@@ -241,7 +241,7 @@ impl RamboApp {
                     .child(tag("Tool install needed", ACCENT))
                     .child(format!("Rambo paused: run this one-liner for {tool}, then click Done, rescan:"))
                     .child(div().p_2().rounded_md().bg(rgb(DARK)).border_1().border_color(rgb(BORDER))
-                        .font_family("monospace").text_xs().text_color(rgb(GREEN)).child(cmd))
+                        .font_family(MONO).text_xs().text_color(rgb(GREEN)).child(cmd))
                     .child(
                         div().flex().flex_row().gap_2()
                             .child(btn("inst-copy", "Copy", ACCENT).on_click(cx.listener(|this, _, _, cx| this.copy_install(cx))))
@@ -260,7 +260,7 @@ impl RamboApp {
             self.chat_scroll.scroll_to_bottom();
         }
         let items: Vec<Item> = self.transcript.clone();
-        let mut tlist = div().flex().flex_col().gap_3().px_4().py_6().w(px(780.));
+        let mut tlist = div().flex().flex_col().gap_3().px_4().py_6().w_full().max_w(px(780.));
         if items.is_empty() {
             let model = self.host.settings.model.clone();
             tlist = tlist.child(
@@ -342,23 +342,26 @@ impl RamboApp {
                         cx.notify();
                     })),
             );
-        let mut col = div().flex().flex_col().flex_1().h_full();
+        let mut col = div().flex().flex_col().flex_1().min_w_0().h_full();
         col = col.child(header);
         if !self.trust_banner_dismissed && !self.host.trust.is_trusted(&self.project) {
             col = col.child(
                 div().px_4().pt_3().child(
-                    div().flex().flex_row().gap_2().items_center().px_3().py_2().rounded(px(12.))
+                    div().flex().flex_col().gap_2().px_3().py_2().rounded(px(12.))
                         .bg(rgb(PANEL)).border_1().border_color(rgb(BORDER))
-                        .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(
+                        .child(div().text_xs().text_color(rgb(MUTED)).child(
                             "Project not trusted yet — trust it to load .rambo/plugins, .rambo/mcp.json and project skills (.agents/skills).",
                         ))
-                        .child(btn("trust-project", "Trust project", ACCENT).on_click(cx.listener(|this, _, _, cx| {
-                            this.trust_project(cx);
-                        })))
-                        .child(btn("trust-dismiss", "Later", PANEL2).on_click(cx.listener(|this, _, _, cx| {
-                            this.trust_banner_dismissed = true;
-                            cx.notify();
-                        }))),
+                        .child(
+                            div().flex().flex_row().gap_2().justify_end()
+                                .child(btn("trust-dismiss", "Later", PANEL2).on_click(cx.listener(|this, _, _, cx| {
+                                    this.trust_banner_dismissed = true;
+                                    cx.notify();
+                                })))
+                                .child(btn("trust-project", "Trust project", ACCENT).on_click(cx.listener(|this, _, _, cx| {
+                                    this.trust_project(cx);
+                                }))),
+                        ),
                 ),
             );
         }
@@ -368,7 +371,53 @@ impl RamboApp {
         for o in self.render_overlays(cx) {
             col = col.child(div().px_4().pt_3().child(o));
         }
-        let mut pills = div()
+        let autoon = self.auto_approve.load(Ordering::Relaxed);
+        let auto_toggle = div()
+            .id("pill-auto-approve")
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .text_xs()
+            .text_color(rgb(if autoon { TEXT } else { MUTED }))
+            .bg(rgb(PANEL2))
+            .border_1()
+            .border_color(rgb(if autoon { ACCENT } else { BORDER }))
+            .hover(|s| s.text_color(rgb(TEXT)).bg(rgb(HOVER)).border_color(rgb(BORDER_HI)))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_auto_approve(cx)))
+            .child(div().w(px(6.)).h(px(6.)).rounded_md().bg(rgb(if autoon { ACCENT } else { BORDER_HI })))
+            .child(format!("Auto-approve {}", if autoon { "on" } else { "off" }));
+        let running = self.running;
+        let send_btn = div()
+            .id("send-run")
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(28.))
+            .h(px(28.))
+            .rounded(px(9.))
+            .bg(rgb(if running { PANEL2 } else { ACCENT }))
+            .border_1()
+            .border_color(rgb(if running { BORDER } else { ACCENT }))
+            .hover(move |s| s.bg(rgb(if running { HOVER } else { ACCENT_HI })))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.running {
+                    this.stop_run(cx);
+                } else {
+                    this.send_prompt(cx);
+                }
+            }))
+            .child(if running {
+                div().w(px(8.)).h(px(8.)).rounded(px(2.)).bg(rgb(TEXT)).into_any_element()
+            } else {
+                div().text_color(rgb(DARK)).font_weight(FontWeight::BOLD).child("↑").into_any_element()
+            });
+        let toolbar = div()
             .flex()
             .flex_row()
             .gap_1()
@@ -396,46 +445,14 @@ impl RamboApp {
                     cx.notify();
                 })),
             )
-            .child(
-                {
-                    let autoon = self.auto_approve.load(Ordering::Relaxed);
-                    div()
-                        .id("pill-auto-approve")
-                        .cursor_pointer()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .text_xs()
-                        .text_color(rgb(if autoon { TEXT } else { MUTED }))
-                        .bg(rgb(PANEL))
-                        .border_1()
-                        .border_color(rgb(if autoon { ACCENT } else { BORDER }))
-                        .hover(|s| s.text_color(rgb(TEXT)).bg(rgb(PANEL2)).border_color(rgb(BORDER_HI)))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_auto_approve(cx)))
-                        .child(div().w(px(6.)).h(px(6.)).rounded_md().bg(rgb(if autoon { ACCENT } else { BORDER_HI })))
-                        .child(format!("Auto-approve: {}", if autoon { "On" } else { "Off" }))
-                },
-            )
-            .child(pill(
-                "pill-tokens",
-                format!(
-                    "ctx {} · Σ{} in / {} out",
-                    self.last_input_tokens, self.usage_total.input_tokens, self.usage_total.output_tokens
-                ),
-            ));
-        if self.running {
-            pills = pills.child(
-                btn("stop-run", "Stop", PANEL2).on_click(cx.listener(|this, _, _, cx| this.stop_run(cx))),
-            );
-        }
-        let status = truncate(&self.status, 48);
-        let pills = pills
+            .child(auto_toggle)
             .child(div().flex_1())
-            .child(div().text_color(rgb(MUTED)).text_xs().child(status));
+            .child(send_btn);
+        let status = truncate(&self.status, 44);
+        let tokens = format!(
+            "ctx {} · Σ{} in / {} out",
+            self.last_input_tokens, self.usage_total.input_tokens, self.usage_total.output_tokens
+        );
         col.child(
             // flex_col (not row): the list must size to its content height
             // so overflow_y_scroll has something to scroll. A row wrapper
@@ -451,17 +468,49 @@ impl RamboApp {
                 .child(tlist),
         )
         .child(
-            div().flex().flex_col().items_center().px_4().pt_2().pb_4()
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .px_4()
+                .pt_2()
+                .pb_4()
                 .child(
-                    div().w(px(780.)).flex().flex_col().gap_2()
+                    div()
+                        .w_full()
+                        .max_w(px(780.))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
                         .child(
-                            gpui_component::input::Textarea::new(&self.chat_state)
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .p_2()
+                                .rounded(px(14.))
                                 .bg(rgb(PANEL))
                                 .border_1()
-                                .border_color(rgb(BORDER))
-                                .rounded(px(12.)),
+                                .border_color(rgb(BORDER_HI))
+                                .shadow(shadow_raised())
+                                .child(
+                                    gpui_component::input::Textarea::new(&self.chat_state)
+                                        .bordered(false)
+                                        .bg(rgb(PANEL))
+                                        .rounded(px(9.)),
+                                )
+                                .child(toolbar),
                         )
-                        .child(pills),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .px_1()
+                                .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(status))
+                                .child(div().font_family(MONO).text_xs().text_color(rgb(MUTED)).child(tokens)),
+                        ),
                 ),
         )
     }
@@ -525,7 +574,14 @@ impl RamboApp {
 
     /// Chat page: transcript/composer left, Review split pane right.
     fn render_chat_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let mut row = div().flex().flex_row().flex_1().h_full().child(self.render_chat(cx));
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(self.render_chat_sidebar(cx))
+            .child(self.render_chat(cx));
         if self.review_open {
             row = row.child(self.render_review_pane(cx));
         }
@@ -557,6 +613,7 @@ fn manager(this: &mut RamboApp, window: &mut Window, cx: &mut Context<RamboApp>)
         .size_full()
         .bg(rgb(BG))
         .text_color(rgb(TEXT))
+        .font_family(SANS)
         .text_sm()
         .child(rail)
         .child(content)
