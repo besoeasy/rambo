@@ -6,7 +6,7 @@ mod commands;
 mod ui;
 
 use app::{AgentMode, App, AppAction, ConnectInfo, PermissionPrompt};
-use crossterm::event::{Event, EventStream};
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -66,7 +66,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     let mut active_turn: Option<ActiveTurn> = None;
 
     enable_raw_mode()?;
-    execute!(io::stdout(), EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
+    execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
     let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
@@ -167,7 +167,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     let _ = execute!(
         terminal.backend_mut(),
         LeaveAlternateScreen,
-        crossterm::event::DisableMouseCapture
+        DisableBracketedPaste
     );
     let _ = terminal.show_cursor();
     result

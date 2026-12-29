@@ -126,7 +126,7 @@ impl App {
             output_tokens: 0,
             should_quit: false,
         };
-        app.push_system("Type a prompt, or / for commands. Tab completes, Ctrl+C exits.".into());
+        app.push_system("Type a prompt, or / for commands. Tab completes, Ctrl+X exits.".into());
         app
     }
 
@@ -207,7 +207,7 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> AppAction {
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('x') {
             self.should_quit = true;
             return AppAction::Quit;
         }

@@ -224,7 +224,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let hints = if app.connect.is_some() {
         "Enter next · Esc cancel · Ctrl+U clear"
     } else {
-        "Enter send/steer · Alt+Enter queue · / commands · Tab complete · Shift+Tab mode · Ctrl+C quit"
+        "Enter send/steer · Alt+Enter queue · / commands · Tab complete · Shift+Tab mode · Ctrl+X quit"
     };
     let tok_color = if app.input_tokens + app.output_tokens > 0 {
         Color::Cyan
