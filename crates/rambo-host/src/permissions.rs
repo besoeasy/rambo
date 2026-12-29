@@ -66,11 +66,36 @@ pub fn classify_tool(tool: &str, args: &Value) -> (String, String) {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match tool {
         "bash" => ("shell".into(), s("command")),
-        "write" | "edit" => ("edit".into(), s("path")),
-        "read" | "grep" | "glob" | "ls" => ("read".into(), args.to_string()),
-        // No subagents by design (single agent only, plan decision #21):
-        // a "subagent" tool call would fall through to execute/ask.
-        "install_tool" | "list_tools" | "web_fetch" | "web_search" => ("read".into(), tool.into()),
+        "write" | "edit" | "lsp_rename_symbol" => ("edit".into(), s("path")),
+        "patch" => {
+            let p = s("path");
+            ("edit".into(), if p.is_empty() { "patch".into() } else { p })
+        }
+        "lsp_code_actions" => {
+            if args.get("apply").is_some() {
+                ("edit".into(), s("path"))
+            } else {
+                ("read".into(), args.to_string())
+            }
+        }
+        "git_branch" => {
+            let action = s("action");
+            let action = if action.is_empty() { "list" } else { action.as_str() };
+            if action == "list" {
+                ("read".into(), args.to_string())
+            } else {
+                ("edit".into(), format!("git:{action}"))
+            }
+        }
+        "git_commit" | "git_worktree_create" | "git_worktree_remove" | "pr_create" => {
+            ("edit".into(), tool.into())
+        }
+        "read" | "grep" | "glob" | "ls" | "repo_map" | "lsp_diagnostics" | "lsp_definition"
+        | "lsp_references" | "lsp_hover" | "lsp_symbols" | "lsp_call_hierarchy"
+        | "lsp_workspace_diagnostics" | "git_status" | "git_diff" | "git_log"
+        | "git_worktree_list" | "pr_review" | "todo_read" | "install_tool" | "list_tools"
+        | "web_fetch" | "web_search" => ("read".into(), args.to_string()),
+        "execute" => ("execute".into(), "execute".into()),
         _ => ("execute".into(), tool.into()),
     }
 }
@@ -140,5 +165,12 @@ mod tests {
         assert_eq!(classify_tool("bash", &json!({"command": "pwd"})).0, "shell");
         assert_eq!(classify_tool("write", &json!({"path": "a"})).1, "a");
         assert_eq!(classify_tool("write", &json!({"path": "a"})).0, "edit");
+        assert_eq!(classify_tool("patch", &json!({"patch": "..."})).0, "edit");
+        assert_eq!(
+            classify_tool("lsp_rename_symbol", &json!({"path": "a.rs"})).1,
+            "a.rs"
+        );
+        assert_eq!(classify_tool("lsp_diagnostics", &json!({"path": "a.rs"})).0, "read");
+        assert_eq!(classify_tool("git_commit", &json!({"message": "x"})).0, "edit");
     }
 }

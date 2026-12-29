@@ -16,6 +16,10 @@ pub trait DiagnosticsProvider: Send + Sync {
     async fn references(&self, _path: &Path, _line: u32, _col: u32) -> Option<String> { None }
     async fn hover(&self, _path: &Path, _line: u32, _col: u32) -> Option<String> { None }
     async fn symbols(&self, _path: &Path) -> Option<String> { None }
+    async fn rename_symbol(&self, _path: &Path, _line: u32, _col: u32, _new_name: &str) -> Option<String> { None }
+    async fn code_actions(&self, _path: &Path, _line: u32, _col: u32, _apply: Option<u64>) -> Option<String> { None }
+    async fn call_hierarchy(&self, _path: &Path, _line: u32, _col: u32, _direction: &str) -> Option<String> { None }
+    async fn workspace_diagnostics(&self, _root: &Path) -> Option<String> { None }
 }
 
 #[async_trait::async_trait]

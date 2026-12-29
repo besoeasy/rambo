@@ -21,3 +21,4 @@ tree-sitter-javascript = "0.23"
 tree-sitter-go = "0.23"
 tree-sitter-c = "0.23"
 reqwest.workspace = true
+rquickjs = "0.15"

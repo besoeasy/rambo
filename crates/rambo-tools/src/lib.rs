@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub mod bash;
+pub mod code_mode;
 pub mod filelock;
+pub mod patch;
 pub mod edit_match;
 pub mod fs_tools;
 pub mod git;
@@ -21,6 +23,7 @@ pub fn coding_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(fs_tools::ReadTool),
         Arc::new(fs_tools::WriteTool),
         Arc::new(fs_tools::EditTool),
+        Arc::new(patch::PatchTool),
         Arc::new(bash::BashTool),
         Arc::new(fs_tools::GrepTool),
         Arc::new(fs_tools::GlobTool),
@@ -33,6 +36,13 @@ pub fn git_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitStatusTool),
         Arc::new(git::GitDiffTool),
         Arc::new(git::GitLogTool),
+        Arc::new(git::GitCommitTool),
+        Arc::new(git::GitBranchTool),
+        Arc::new(git::GitWorktreeListTool),
+        Arc::new(git::GitWorktreeCreateTool),
+        Arc::new(git::GitWorktreeRemoveTool),
+        Arc::new(git::PrCreateTool),
+        Arc::new(git::PrReviewTool),
     ]
 }
 
@@ -52,6 +62,10 @@ pub fn system_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(lsp_tool::LspReferencesTool),
         Arc::new(lsp_tool::LspHoverTool),
         Arc::new(lsp_tool::LspSymbolsTool),
+        Arc::new(lsp_tool::LspRenameTool),
+        Arc::new(lsp_tool::LspCodeActionsTool),
+        Arc::new(lsp_tool::LspCallHierarchyTool),
+        Arc::new(lsp_tool::LspWorkspaceDiagnosticsTool),
         Arc::new(repo_map::RepoMapTool),
     ]
 }
@@ -65,6 +79,8 @@ pub fn default_tools() -> Vec<Arc<dyn Tool>> {
     v.extend(git_tools());
     v.extend(system_tools());
     v.extend(web_tools());
+    let base = v.clone();
+    v.push(Arc::new(code_mode::ExecuteTool::new(base)));
     v
 }
 
