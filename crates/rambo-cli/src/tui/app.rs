@@ -25,6 +25,27 @@ pub enum ConnectStep {
     Model,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentMode {
+    Build,
+    Plan,
+}
+
+impl AgentMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            AgentMode::Build => "BUILD",
+            AgentMode::Plan => "PLAN",
+        }
+    }
+    pub fn description(self) -> &'static str {
+        match self {
+            AgentMode::Build => "Implement changes and verify them.",
+            AgentMode::Plan => "Read-only planning mode; no file edits.",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ConnectWizard {
     pub step: ConnectStep,
@@ -53,6 +74,7 @@ pub enum AppAction {
     None,
     Submit(String),
     Connect(ConnectInfo),
+    ToggleMode,
     Quit,
 }
 
@@ -73,6 +95,7 @@ pub struct App {
     pub auto_scroll: bool,
     pub permissions: VecDeque<PermissionPrompt>,
     pub connect: Option<ConnectWizard>,
+    pub mode: AgentMode,
     pub should_quit: bool,
 }
 
@@ -95,6 +118,7 @@ impl App {
             auto_scroll: true,
             permissions: VecDeque::new(),
             connect: None,
+            mode: AgentMode::Build,
             should_quit: false,
         };
         app.push_system("Type a prompt, or / for commands. Tab completes, Ctrl+C exits.".into());
@@ -191,9 +215,12 @@ impl App {
             KeyCode::Tab => {
                 if self.show_suggestions {
                     self.accept_suggestion(true);
+                } else if self.input.is_empty() {
+                    return AppAction::ToggleMode;
                 }
                 AppAction::None
             }
+            KeyCode::BackTab => AppAction::ToggleMode,
             KeyCode::Up => {
                 if self.show_suggestions && !self.suggestions.is_empty() {
                     if self.selected == 0 {

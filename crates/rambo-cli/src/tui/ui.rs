@@ -1,7 +1,7 @@
 //! Rendering: header, transcript, command popup, composer, footer and
 //! inline permission modal.
 
-use crate::tui::app::{App, ConnectStep, Entry, EntryKind};
+use crate::tui::app::{AgentMode, App, ConnectStep, Entry, EntryKind};
 use ratatui::Frame;
 use ratatui::prelude::Stylize;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -38,11 +38,19 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
-    let title = format!(" Rambo  {} ", app.project);
+    let mode_color = match app.mode {
+        AgentMode::Build => Color::Green,
+        AgentMode::Plan => Color::Yellow,
+    };
+    let mode = format!(" {} ", app.mode.label());
+    let project = format!(" {} ", app.project);
     let meta = format!(" {}  session {} ", app.model, app.session);
     let line = Line::from(vec![
-        Span::styled(title, Style::new().fg(Color::Black).bg(Color::Cyan).bold()),
+        Span::styled(" Rambo ", Style::new().fg(Color::Black).bg(Color::Cyan).bold()),
         Span::raw(" "),
+        Span::styled(mode, Style::new().fg(Color::Black).bg(mode_color).bold()),
+        Span::raw(" "),
+        Span::styled(project, Style::new().fg(Color::White)),
         Span::styled(meta, Style::new().fg(Color::DarkGray)),
     ]);
     frame.render_widget(Paragraph::new(line), area);
@@ -206,7 +214,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let hints = if app.connect.is_some() {
         "Enter next · Esc cancel · Ctrl+U clear"
     } else {
-        "Enter send · / commands · Tab complete · PgUp/PgDn scroll · Ctrl+C quit"
+        "Enter send · / commands · Tab complete · Shift+Tab mode · PgUp/PgDn scroll · Ctrl+C quit"
     };
     let line = Line::from(vec![
         Span::styled(

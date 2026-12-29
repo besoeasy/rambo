@@ -5,7 +5,7 @@ mod app;
 mod commands;
 mod ui;
 
-use app::{App, AppAction, ConnectInfo, PermissionPrompt};
+use app::{AgentMode, App, AppAction, ConnectInfo, PermissionPrompt};
 use crossterm::event::{Event, EventStream};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -55,7 +55,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Agent>();
 
-    let mut agent = Some(make_tui_agent(&host, &project, yes, ask_tx.clone()));
+    let mut agent = Some(make_tui_agent(&host, &project, yes, ask_tx.clone(), app.mode));
 
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
@@ -99,6 +99,14 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &ask_tx,
                                 yes,
                             ),
+                            AppAction::ToggleMode => {
+                                let next = if app.mode == AgentMode::Build {
+                                    AgentMode::Plan
+                                } else {
+                                    AgentMode::Build
+                                };
+                                switch_mode(next, &mut app, &mut agent, &host, &project, yes, &ask_tx);
+                            }
                             AppAction::None | AppAction::Quit => {}
                         }
                     }
@@ -194,6 +202,22 @@ fn handle_submit(
                 app.start_connect(base, model, key);
                 return;
             }
+            "build" | "plan" => {
+                let mode = if name == "plan" {
+                    AgentMode::Plan
+                } else {
+                    AgentMode::Build
+                };
+                if !switch_mode(mode, app, agent, host, project, yes, ask_tx) {
+                    return;
+                }
+                if args.trim().is_empty() {
+                    return;
+                }
+                let task = args.trim().to_string();
+                start_turn(app, agent, session, host, ev_tx, done_tx, task.clone(), task);
+                return;
+            }
             "new" => {
                 if app.busy {
                     app.push_system("Wait for the current turn before starting a new session.".into());
@@ -203,7 +227,7 @@ fn handle_submit(
                 *session = Session::create(&dir, project).unwrap_or_else(|_| {
                     Session::create_in_memory(project.to_string_lossy().into_owned())
                 });
-                *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone()));
+                *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone(), app.mode));
                 app.session = session_label(session);
                 app.clear_transcript();
                 app.push_system(format!("New session: {}", app.session));
@@ -283,7 +307,7 @@ fn handle_connect(
         a.provider = super::provider_from_settings(host);
         a.model = super::model_from_settings(host);
     } else {
-        *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone()));
+        *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone(), app.mode));
     }
     app.model = super::model_from_settings(host);
     app.status = "Ready".into();
@@ -293,6 +317,34 @@ fn handle_connect(
         base_url,
         if has_key { "API key saved" } else { "no API key" }
     ));
+}
+
+fn switch_mode(
+    mode: AgentMode,
+    app: &mut App,
+    agent: &mut Option<Agent>,
+    host: &Host,
+    project: &Path,
+    yes: bool,
+    ask_tx: &mpsc::UnboundedSender<PermissionPrompt>,
+) -> bool {
+    if app.busy {
+        app.push_system("Wait for the current turn before switching mode.".into());
+        return false;
+    }
+    if app.mode == mode {
+        app.push_system(format!("Mode: {} — {}", mode.label(), mode.description()));
+        return true;
+    }
+    let mut next_agent = make_tui_agent(host, project, yes, ask_tx.clone(), mode);
+    if let Some(old) = agent.take() {
+        next_agent.messages = old.messages;
+    }
+    *agent = Some(next_agent);
+    app.mode = mode;
+    app.status = "Ready".into();
+    app.push_system(format!("Mode: {} — {}", mode.label(), mode.description()));
+    true
 }
 
 fn start_turn(
@@ -380,21 +432,31 @@ fn make_tui_agent(
     project: &Path,
     yes: bool,
     ask_tx: mpsc::UnboundedSender<PermissionPrompt>,
+    mode: AgentMode,
 ) -> Agent {
     let provider = super::provider_from_settings(host);
     let model = super::model_from_settings(host);
-    let prompt = format!(
-        "{}\n\n## Active mode\nMode: BUILD. Implement changes directly, verify them, and keep edits minimal and correct.\n",
-        host.system_prompt()
-    );
+    let mode_text = match mode {
+        AgentMode::Build => {
+            "Mode: BUILD. Implement changes directly, verify them, and keep edits minimal and correct."
+        }
+        AgentMode::Plan => {
+            "Mode: PLAN. Explore the codebase, analyze trade-offs, and produce a concrete implementation plan. Do not edit files; use read-only tools. Bash commands may ask permission. Switch to BUILD to implement."
+        }
+    };
+    let prompt = format!("{}\n\n## Active mode\n{mode_text}\n", host.system_prompt());
     let tools = tui_tools(
         host.tools.clone(),
         host.settings.permissions.clone(),
         yes || host.settings.auto_approve,
         ask_tx,
+        mode,
     );
     let mut agent = Agent::new(provider, model, prompt).with_tools(tools);
-    agent.verify = Some(Arc::new(rambo_host::verify::ProjectVerify::new(project.to_path_buf())));
+    if mode == AgentMode::Build {
+        agent.verify =
+            Some(Arc::new(rambo_host::verify::ProjectVerify::new(project.to_path_buf())));
+    }
     agent
 }
 
@@ -403,18 +465,22 @@ fn tui_tools(
     rules: Vec<PermissionRule>,
     yes: bool,
     ask_tx: mpsc::UnboundedSender<PermissionPrompt>,
+    mode: AgentMode,
 ) -> Vec<Arc<dyn Tool>> {
-    tools
-        .into_iter()
-        .map(|inner| {
-            Arc::new(TuiPermTool {
-                inner,
-                rules: rules.clone(),
-                yes,
-                ask_tx: ask_tx.clone(),
-            }) as Arc<dyn Tool>
-        })
-        .collect()
+    let mut out: Vec<Arc<dyn Tool>> = Vec::new();
+    for inner in tools {
+        if mode == AgentMode::Plan && matches!(inner.def().name.as_str(), "write" | "edit") {
+            continue;
+        }
+        out.push(Arc::new(TuiPermTool {
+            inner,
+            rules: rules.clone(),
+            yes,
+            ask_tx: ask_tx.clone(),
+            mode,
+        }) as Arc<dyn Tool>);
+    }
+    out
 }
 
 struct TuiPermTool {
@@ -422,6 +488,7 @@ struct TuiPermTool {
     rules: Vec<PermissionRule>,
     yes: bool,
     ask_tx: mpsc::UnboundedSender<PermissionPrompt>,
+    mode: AgentMode,
 }
 
 #[async_trait::async_trait]
@@ -437,7 +504,11 @@ impl Tool for TuiPermTool {
     async fn execute(&self, args: &serde_json::Value, ctx: &ToolContext) -> ToolResult {
         let name = self.inner.def().name;
         let (action, resource) = classify_tool(&name, args);
-        match decide(&self.rules, &action, &resource) {
+        let mut decision = decide(&self.rules, &action, &resource);
+        if self.mode == AgentMode::Plan && action == "shell" && decision == Decision::Allow {
+            decision = Decision::Ask;
+        }
+        match decision {
             Decision::Allow => self.inner.execute(args, ctx).await,
             Decision::Deny => ToolResult::err(format!("permission denied: {name}")),
             Decision::Ask => {
