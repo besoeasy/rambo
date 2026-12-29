@@ -338,6 +338,10 @@ impl RamboApp {
                 btn("delete-session-top", "Delete", RED)
                     .on_click(cx.listener(|this, _, _, cx| this.delete_current_session(cx))),
             )
+            .child(
+                btn("open-folder-top", "Open folder", PANEL2)
+                    .on_click(cx.listener(|this, _, _, cx| this.browse_project(cx))),
+            )
             .child(div().flex_1())
             .child(
                 btn("toggle-review", if self.review_open { "Hide review" } else { "Review" }, PANEL2)
