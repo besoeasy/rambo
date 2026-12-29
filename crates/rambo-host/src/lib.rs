@@ -1,6 +1,7 @@
 //! Rambo host: paths, settings, permissions, trust, skills, prompt, plugins, MCP.
 
 pub mod config;
+pub mod formatter;
 pub mod lsp;
 pub mod mcp;
 pub mod models;
@@ -90,6 +91,7 @@ impl Host {
         let mut ctx = ToolContext::new(project);
         ctx.extra_bin = extra_bin;
         ctx.diagnostics = Some(lsp_manager.clone());
+        ctx.formatter = Some(Arc::new(formatter::FormatterManager::new(project)));
         ctx.rambo_home = paths.root.clone();
         let mut tools = rambo_tools::default_tools();
         let mut diagnostics = Vec::new();

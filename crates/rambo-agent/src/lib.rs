@@ -19,6 +19,12 @@ pub trait DiagnosticsProvider: Send + Sync {
 }
 
 #[async_trait::async_trait]
+pub trait FormatterProvider: Send + Sync {
+    /// Format a file in place. Returns Some(report) only when formatting fails.
+    async fn format_file(&self, path: &Path) -> Option<String>;
+}
+
+#[async_trait::async_trait]
 pub trait VerifyProvider: Send + Sync {
     /// Returns None when verification passes / not configured, Some(report) on failure.
     async fn verify(&self, cwd: &Path) -> Option<String>;
@@ -50,6 +56,8 @@ pub struct ToolContext {
     pub request_install: Option<Arc<dyn Fn(String) + Send + Sync>>,
     /// Optional LSP diagnostics provider (auto-run after edits).
     pub diagnostics: Option<Arc<dyn DiagnosticsProvider>>,
+    /// Optional formatter provider (auto-run after edits).
+    pub formatter: Option<Arc<dyn FormatterProvider>>,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -68,6 +76,7 @@ impl ToolContext {
             extra_bin: Vec::new(),
             request_install: None,
             diagnostics: None,
+            formatter: None,
         }
     }
 }

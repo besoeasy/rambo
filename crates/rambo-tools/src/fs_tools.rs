@@ -106,8 +106,16 @@ impl Tool for WriteTool {
         if let Err(e) = fs::write(&full, &content) {
             return ToolResult::err(format!("write {}: {e}", full.display()));
         }
-        let lines = line_count(&content);
-        let mut msg = format!("Wrote {} ({lines} lines){}", full.display(), module_hint(lines));
+        let mut msg = format!("Wrote {}", full.display());
+        if let Some(fmt) = &ctx.formatter {
+            if let Some(err) = fmt.format_file(&full).await {
+                msg.push_str("\n\n[formatter] ");
+                msg.push_str(&err);
+            }
+        }
+        let final_content = fs::read_to_string(&full).unwrap_or_else(|_| content.clone());
+        let lines = line_count(&final_content);
+        msg.push_str(&format!(" ({lines} lines){}", module_hint(lines)));
         if let Some(diag) = &ctx.diagnostics {
             if let Some(d) = diag.diagnostics_for(&full).await {
                 msg.push_str("\n\n");
@@ -125,7 +133,7 @@ impl Tool for EditTool {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "edit".into(),
-            description: "Replace exact text in an existing file. Fails if old_string is missing or ambiguous (unless replace_all).".into(),
+            description: "Replace text in an existing file. Matches exactly, then falls back to typographic quote/dash/space normalization and trailing-whitespace-insensitive lines; preserves CRLF/LF and BOM. Use text from read output without line-number prefixes. Fails if ambiguous unless replace_all.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -161,24 +169,46 @@ impl Tool for EditTool {
             Ok(t) => t,
             Err(e) => return ToolResult::err(format!("read {}: {e}", full.display())),
         };
-        let count = text.matches(&old).count();
-        if count == 0 {
-            return ToolResult::err(format!("old_string not found in {}", full.display()));
-        }
         let replace_all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
-        if count > 1 && !replace_all {
-            return ToolResult::err(format!("old_string occurs {count} times; pass replace_all or add context"));
-        }
-        let updated = if replace_all {
-            text.replace(&old, &new)
-        } else {
-            text.replacen(&old, &new, 1)
+        let outcome = match crate::edit_match::apply_edit(&text, &old, &new, replace_all) {
+            Ok(outcome) => outcome,
+            Err(crate::edit_match::EditError::Identical) => {
+                return ToolResult::err("No changes to apply: old_string and new_string are identical.");
+            }
+            Err(crate::edit_match::EditError::EmptyOld) => {
+                return ToolResult::err("old_string is empty");
+            }
+            Err(crate::edit_match::EditError::Ambiguous(n)) => {
+                return ToolResult::err(format!(
+                    "old_string occurs {n} times in {}; pass replace_all or add context",
+                    full.display()
+                ));
+            }
+            Err(crate::edit_match::EditError::NotFound(hint)) => {
+                let extra = hint.map(|h| format!("\n\n{h}")).unwrap_or_default();
+                return ToolResult::err(format!(
+                    "old_string not found in {}. It must match exactly, including whitespace and indentation.{extra}",
+                    full.display()
+                ));
+            }
         };
+        let crate::edit_match::EditOutcome { updated, replacements } = outcome;
         if let Err(e) = fs::write(&full, &updated) {
             return ToolResult::err(format!("write {}: {e}", full.display()));
         }
-        let lines = line_count(&updated);
-        let mut msg = format!("Edited {} ({count} match(es)){}", full.display(), module_hint(lines));
+        let mut msg = format!("Edited {}", full.display());
+        if let Some(fmt) = &ctx.formatter {
+            if let Some(err) = fmt.format_file(&full).await {
+                msg.push_str("\n\n[formatter] ");
+                msg.push_str(&err);
+            }
+        }
+        let final_content = fs::read_to_string(&full).unwrap_or_else(|_| updated.clone());
+        let lines = line_count(&final_content);
+        msg.push_str(&format!(
+            " ({replacements} replacement(s), {lines} lines){}",
+            module_hint(lines)
+        ));
         if let Some(diag) = &ctx.diagnostics {
             if let Some(d) = diag.diagnostics_for(&full).await {
                 msg.push_str("\n\n");

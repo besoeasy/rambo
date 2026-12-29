@@ -35,6 +35,25 @@ Endpoints:
 
 SSE event types include `text_delta`, `thinking_delta`, `tool_start`, `tool_end`, `fallback`, `verify_failed`, `done`, `error`.
 
+## Quality hooks (`.rambo/project.toml`)
+
+`write` and `edit` auto-run a detected formatter, then report LSP diagnostics. Before the agent finishes a dirty turn it runs auto-detected checks (typecheck/lint/tests, package-manager aware).
+
+```toml
+[formatter]
+enabled = true
+# disable_auto = true
+# [[formatter.commands]]
+# extensions = [".foo"]
+# command = ["myfmt", "$FILE"]
+
+[verify]
+# commands = ["cargo check -q", "cargo test -q"]  # override auto-detection
+# disable_auto = false
+run_tests = true
+timeout_secs = 180
+```
+
 ## Notes
 
 - Config/state: `~/.rambo/` (or `RAMBO_HOME`).
