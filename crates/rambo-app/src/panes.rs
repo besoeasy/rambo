@@ -4,6 +4,7 @@
 
 use crate::icons::*;
 use crate::project::changed_files;
+use crate::components::section_card;
 use crate::theme::*;
 use crate::{Item, Page, ProviderField, RamboApp, ReviewTab};
 use gpui::prelude::*;
@@ -1025,24 +1026,6 @@ fn settings_label(text: &'static str) -> Div {
     div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(text)
 }
 
-fn settings_card(title: &'static str, description: &str, body: Div) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded(px(12.))
-        .bg(rgb(PANEL))
-        .border_1()
-        .border_color(rgb(BORDER))
-        .shadow(shadow_raised())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
-                .child(div().text_xs().text_color(rgb(MUTED)).child(description.to_string())),
-        )
-        .child(body)
+fn settings_card(title: &str, description: &str, body: Div) -> Div {
+    section_card(title.to_string(), description.to_string(), body)
 }

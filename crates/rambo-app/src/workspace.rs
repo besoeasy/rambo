@@ -1,5 +1,6 @@
 use crate::RamboApp;
 use crate::terminal::{CellPos, cell_size};
+use crate::components::{empty_state, page_scaffold, section_card};
 use crate::theme::*;
 use gpui::prelude::*;
 use gpui::{Context, Div, InteractiveElement, MouseButton, Window, div, px, rgb};
@@ -298,7 +299,7 @@ impl RamboApp {
         let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
         let api_configured = self.host.settings.resolve_api_key(&self.host.paths).is_some();
 
-        let machine = system_card(
+        let machine = section_card(
             "Machine",
             "Host identity reported by the Linux system.",
             div()
@@ -309,19 +310,19 @@ impl RamboApp {
                 .child(system_tile("Kernel", &kernel))
                 .child(system_tile("Hostname", &hostname)),
         );
-        let runtime = system_card(
+        let runtime = section_card(
             "Workspace",
             "Active project and model endpoint for this session.",
             div()
                 .flex()
                 .flex_col()
-                .child(system_row("Project", &self.project.display().to_string(), true))
-                .child(system_row("Model", &self.host.settings.model, true))
-                .child(system_row("Base URL", &self.host.settings.resolve_base_url(), true))
-                .child(system_row("API key", if api_configured { "configured" } else { "not configured" }, false))
-                .child(system_row("Sessions", &self.sessions.len().to_string(), false))
-                .child(system_row("Tools loaded", &self.tools.len().to_string(), false))
-                .child(system_row("Status", &self.status, false)),
+                .child(kv_row("Project", &self.project.display().to_string(), true))
+                .child(kv_row("Model", &self.host.settings.model, true))
+                .child(kv_row("Base URL", &self.host.settings.resolve_base_url(), true))
+                .child(kv_row("API key", if api_configured { "configured" } else { "not configured" }, false))
+                .child(kv_row("Sessions", &self.sessions.len().to_string(), false))
+                .child(kv_row("Tools loaded", &self.tools.len().to_string(), false))
+                .child(kv_row("Status", &self.status, false)),
         );
         let diag_body = if self.host.diagnostics.is_empty() {
             div().id("diagnostics-scroll").text_xs().text_color(rgb(MUTED)).child("No diagnostics reported.")
@@ -340,7 +341,7 @@ impl RamboApp {
                 .text_color(rgb(MUTED))
                 .child(lines(&self.host.diagnostics.join("\n"), 20))
         };
-        let diagnostics = system_card("Diagnostics", "Startup notes from host, project and tool scanning.", div().child(diag_body));
+        let diagnostics = section_card("Diagnostics", "Startup notes from host, project and tool scanning.", div().child(diag_body));
 
         div()
             .flex()
@@ -475,17 +476,17 @@ impl RamboApp {
                                     .text_color(rgb(MUTED))
                                     .child("Bundled binaries ship inside the AppImage · host tools are detected from PATH"),
                             )
-                            .child(system_card(
+                            .child(section_card(
                                 "Bundled toolbox",
                                 &format!("{} binaries bundled in the AppImage.", bundled.len()),
                                 bundled_rows,
                             ))
-                            .child(system_card(
+                            .child(section_card(
                                 "Host tools",
                                 &format!("{} tools detected on this computer.", host.len()),
                                 host_rows,
                             ))
-                            .child(system_card(
+                            .child(section_card(
                                 "Agent tools",
                                 &format!("{} tool definitions exposed to the model.", agent_tools.len()),
                                 div().flex().flex_row().child(chips),
@@ -534,28 +535,6 @@ fn tool_row(t: &rambo_tools::system::HostTool) -> Div {
         )
 }
 
-fn system_card(title: &'static str, description: &str, body: Div) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded(px(12.))
-        .bg(rgb(PANEL))
-        .border_1()
-        .border_color(rgb(BORDER))
-        .shadow(shadow_raised())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
-                .child(div().text_xs().text_color(rgb(MUTED)).child(description.to_string())),
-        )
-        .child(body)
-}
-
 fn system_tile(label: &'static str, value: &str) -> Div {
     div()
         .flex_1()
@@ -572,7 +551,7 @@ fn system_tile(label: &'static str, value: &str) -> Div {
         .child(div().text_sm().text_color(rgb(TEXT)).child(truncate(value, 42)))
 }
 
-fn system_row(label: &'static str, value: &str, mono: bool) -> Div {
+fn kv_row(label: &'static str, value: &str, mono: bool) -> Div {
     div()
         .flex()
         .flex_row()

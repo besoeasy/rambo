@@ -1,5 +1,6 @@
 mod actions;
 mod commands;
+mod components;
 mod diff;
 mod next_steps;
 mod files;
