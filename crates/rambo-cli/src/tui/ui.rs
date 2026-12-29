@@ -23,10 +23,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .map(|w| w.popup_height())
         .unwrap_or(0);
     let popup_h = suggest_h.max(wizard_h);
+    let show_next = !app.next_actions.is_empty()
+        && app.connect.is_none()
+        && app.model_wizard.is_none();
+    let next_h = if show_next { 5 } else { 0 };
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(popup_h),
+        Constraint::Length(next_h),
         Constraint::Length(3),
         Constraint::Length(1),
     ])
@@ -41,8 +46,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             draw_suggestions(frame, chunks[2], app);
         }
     }
-    draw_composer(frame, chunks[3], app);
-    draw_footer(frame, chunks[4], app);
+    if next_h > 0 {
+        draw_next_actions(frame, chunks[3], app);
+    }
+    draw_composer(frame, chunks[4], app);
+    draw_footer(frame, chunks[5], app);
     if let Some(p) = app.permissions.front() {
         draw_permission(frame, area, &p.tool, &p.detail);
     }
@@ -203,6 +211,30 @@ fn draw_model_picker(frame: &mut Frame, area: Rect, app: &App) {
         .border_style(Style::new().fg(Color::Yellow))
         .title(wiz.popup_title());
     frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App) {
+    let mut lines = Vec::new();
+    for (i, action) in app.next_actions.iter().take(3).enumerate() {
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(" {} ", i + 1),
+                Style::new().fg(Color::Black).bg(Color::Cyan).bold(),
+            ),
+            Span::raw(" "),
+            Span::styled(action.clone(), Style::new().fg(Color::White)),
+        ]));
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(Color::Cyan))
+        .title(" Next actions ");
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: true }),
+        area,
+    );
 }
 
 fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {

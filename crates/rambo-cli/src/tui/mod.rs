@@ -4,6 +4,7 @@
 mod app;
 mod commands;
 mod model_wizard;
+mod next_actions;
 mod ui;
 
 use app::{AgentMode, App, AppAction, ConnectInfo, PermissionPrompt};
@@ -342,6 +343,7 @@ async fn handle_submit(
                 *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone(), app.mode));
                 app.session = session_label(session);
                 app.set_usage(0, 0);
+                app.clear_next_actions();
                 app.clear_transcript();
                 app.push_system(format!("New session: {}", app.session));
                 return;
@@ -358,6 +360,7 @@ async fn handle_submit(
                 return;
             }
             "clear" => {
+                app.clear_next_actions();
                 app.clear_transcript();
                 return;
             }
@@ -611,6 +614,7 @@ fn start_turn(
         return;
     };
     app.model = resolved.model.clone();
+    app.clear_next_actions();
     let _ = session.append_message(Message::User { content: prompt.clone() });
     app.push_user(display);
     app.busy = true;
@@ -644,6 +648,43 @@ fn push_help(app: &mut App) {
             .collect::<Vec<_>>()
             .join(" ")
     ));
+}
+
+fn finalize_assistant_message(app: &mut App, final_text: String) {
+    let idx = app
+        .entries
+        .iter()
+        .rposition(|e| e.kind == app::EntryKind::Assistant);
+    let had_final = !final_text.is_empty();
+    let source = if had_final {
+        final_text.clone()
+    } else if let Some(i) = idx {
+        app.entries[i].text.clone()
+    } else {
+        return;
+    };
+    if source.trim().is_empty() {
+        return;
+    }
+    let (body, actions) = next_actions::extract_next_actions(&source);
+    if !actions.is_empty() {
+        app.next_actions = actions;
+        if let Some(i) = idx {
+            if app.entries[i].text == source {
+                app.entries[i].text = body;
+            } else if app.entries[i].text.trim_end().ends_with(source.trim_end()) {
+                app.entries[i].text = body;
+            }
+        } else if !body.trim().is_empty() {
+            app.push_assistant(body);
+        }
+        return;
+    }
+    if had_final
+        && !matches!(app.entries.last(), Some(e) if e.kind == app::EntryKind::Assistant)
+    {
+        app.push_assistant(final_text);
+    }
 }
 
 fn apply_agent_event(app: &mut App, session: &mut Session, ev: AgentEvent) {
@@ -683,13 +724,7 @@ fn apply_agent_event(app: &mut App, session: &mut Session, ev: AgentEvent) {
         AgentEvent::InstallRequested { tool, command } => {
             app.push_system(format!("Install {tool}: {command}"));
         }
-        AgentEvent::Done { final_text } => {
-            if !final_text.is_empty()
-                && !matches!(app.entries.last(), Some(e) if e.kind == app::EntryKind::Assistant)
-            {
-                app.push_assistant(final_text);
-            }
-        }
+        AgentEvent::Done { final_text } => finalize_assistant_message(app, final_text),
         _ => {}
     }
 }

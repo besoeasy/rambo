@@ -102,6 +102,7 @@ pub struct App {
     pub mode: AgentMode,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub next_actions: Vec<String>,
     pub should_quit: bool,
 }
 
@@ -128,10 +129,15 @@ impl App {
             mode: AgentMode::Build,
             input_tokens: 0,
             output_tokens: 0,
+            next_actions: Vec::new(),
             should_quit: false,
         };
         app.push_system("Type a prompt, or / for commands. Tab completes, Ctrl+X exits.".into());
         app
+    }
+
+    pub fn clear_next_actions(&mut self) {
+        self.next_actions.clear();
     }
 
     pub fn set_usage(&mut self, input_tokens: u64, output_tokens: u64) {
