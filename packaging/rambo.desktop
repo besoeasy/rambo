@@ -6,6 +6,6 @@ Comment=Professional AI agent for power users: code + Linux system in one GUI
 Exec=rambo %F
 Icon=rambo
 Terminal=false
-Categories=Development;System;Utility;
+Categories=Development;
 StartupNotify=true
 StartupWMClass=rambo

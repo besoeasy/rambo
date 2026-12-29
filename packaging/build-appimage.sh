@@ -50,7 +50,8 @@ cp packaging/rambo.desktop "$APPDIR/rambo.desktop"
 cp packaging/rambo.desktop "$APPDIR/usr/share/applications/rambo.desktop"
 cp packaging/rambo.svg "$APPDIR/rambo.svg"
 cp packaging/rambo.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/rambo.svg"
-cp packaging/rambo.svg "$APPDIR/.DirIcon"
+cp packaging/rambo.png "$APPDIR/rambo.png"
+cp packaging/rambo.png "$APPDIR/.DirIcon"
 
 # 3. Bundled tools + python
 if [ "$SKIP_TOOLS" -eq 0 ]; then
