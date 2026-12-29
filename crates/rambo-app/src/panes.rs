@@ -318,11 +318,11 @@ impl RamboApp {
             .id("side-sessions")
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap_1()
             .flex_1()
             .overflow_y_scroll()
             .px_2()
-            .py_2();
+            .py_3();
         if projects.is_empty() {
             list = list.child(
                 div()
@@ -371,8 +371,8 @@ impl RamboApp {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap_2()
-                        .px_2()
+                        .gap_3()
+                        .px_3()
                         .py_2()
                         .rounded(px(9.))
                         .bg(rgb(if is_active { PANEL2 } else { PANEL }))
@@ -431,7 +431,7 @@ impl RamboApp {
                     .flex_col()
                     .gap_2()
                     .px_3()
-                    .py_3()
+                    .py_4()
                     .border_b_1()
                     .border_color(rgb(BORDER))
                     .child(

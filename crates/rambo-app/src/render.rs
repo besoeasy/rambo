@@ -4,6 +4,8 @@ use crate::theme::*;
 use crate::{Item, Page, RamboApp, ReviewTab, SendMode};
 use gpui::prelude::*;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
+use gpui::AnimationExt;
 use gpui::{
     Context, Div, ElementId, FontWeight, InteractiveElement, MouseButton, Render, SharedString, Window, div,
     px, rgb,
@@ -260,7 +262,7 @@ impl RamboApp {
             self.chat_scroll.scroll_to_bottom();
         }
         let items: Vec<Item> = self.transcript.clone();
-        let mut tlist = div().flex().flex_col().gap_3().px_4().py_6().w_full().max_w(px(780.));
+        let mut tlist = div().flex().flex_col().gap_4().px_6().py_6().w_full().max_w(px(780.));
         if items.is_empty() {
             let model = self.host.settings.model.clone();
             tlist = tlist.child(
@@ -542,9 +544,9 @@ impl RamboApp {
                 .flex()
                 .flex_col()
                 .items_center()
-                .px_4()
-                .pt_2()
-                .pb_4()
+                .px_6()
+                .pt_3()
+                .pb_5()
                 .child(
                     div()
                         .w_full()
@@ -603,24 +605,30 @@ impl RamboApp {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap_2()
-                                .mb_1()
-                                .p_2()
+                                .gap_3()
+                                .mb_2()
+                                .p_3()
                                 .rounded(px(12.))
                                 .bg(rgb(PANEL))
                                 .border_1()
                                 .border_color(rgb(BORDER))
                                 .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child("Next steps"))
                                 .child(steps)
+                                .with_animation(
+                                    "next-steps-enter",
+                                    gpui::Animation::new(Duration::from_millis(180)).with_easing(gpui::ease_out_quint()),
+                                    |el, delta| el.opacity(delta),
+                                )
+                                .into_any_element()
                         } else {
-                            div()
+                            div().into_any_element()
                         })
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap_2()
-                                .p_2()
+                                .gap_3()
+                                .p_3()
                                 .rounded(px(14.))
                                 .bg(rgb(PANEL))
                                 .border_1()
