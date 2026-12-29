@@ -70,7 +70,7 @@ pub fn classify_tool(tool: &str, args: &Value) -> (String, String) {
         "read" | "grep" | "glob" | "ls" => ("read".into(), args.to_string()),
         // No subagents by design (single agent only, plan decision #21):
         // a "subagent" tool call would fall through to execute/ask.
-        "install_tool" | "list_tools" => ("read".into(), tool.into()),
+        "install_tool" | "list_tools" | "web_fetch" | "web_search" => ("read".into(), tool.into()),
         _ => ("execute".into(), tool.into()),
     }
 }

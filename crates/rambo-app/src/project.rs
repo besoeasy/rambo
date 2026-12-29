@@ -10,7 +10,7 @@ use crate::{Page, RamboApp};
 use gpui::Context;
 use rambo_host::snapshots::SnapshotStore;
 use rambo_host::{default_project, ensure_project};
-use rambo_session::{Session, list_sessions, session_dir};
+use rambo_session::{Session, list_projects, list_sessions, session_dir};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -131,6 +131,19 @@ impl RamboApp {
         self.changes_text = text;
     }
 
+    /// Cache displayable titles for all known session files (lazy scan).
+    pub(crate) fn refresh_session_titles(&mut self) {
+        let root = self.host.paths.root.clone();
+        for (_, sessions) in list_projects(&root) {
+            for s in sessions {
+                if !self.session_titles.contains_key(&s) {
+                    let title = rambo_session::title_of(&s);
+                    self.session_titles.insert(s.clone(), title);
+                }
+            }
+        }
+    }
+
     pub(crate) fn refresh_files(&mut self) {
         self.files = list_project_files(&self.project);
     }
@@ -218,6 +231,7 @@ impl RamboApp {
                 self.current_prompt = None;
                 self.expanded_tools.clear();
                 self.status = "New session".into();
+                self.refresh_session_titles();
             }
             Err(e) => self.status = format!("New session failed: {e}"),
         }
@@ -228,6 +242,7 @@ impl RamboApp {
     /// newest remaining session of the project (creating one if empty).
     pub(crate) fn delete_session(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let was_current = self.session.path.as_ref() == Some(&path);
+        self.session_titles.remove(&path);
         if let Err(e) = std::fs::remove_file(&path) {
             self.status = format!("Delete failed: {e}");
             cx.notify();
@@ -248,6 +263,7 @@ impl RamboApp {
             "Deleted session {}",
             path.file_name().unwrap_or_default().to_string_lossy()
         );
+        self.refresh_session_titles();
         cx.notify();
     }
 
@@ -377,6 +393,7 @@ impl RamboApp {
         self.editor_dirty = false;
         self.expanded_tools.clear();
         self.collapsed_dirs.clear();
+        self.refresh_session_titles();
         self.status = format!("Opened project {}", project.display());
         cx.notify();
         true

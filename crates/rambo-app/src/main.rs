@@ -1,4 +1,5 @@
 mod actions;
+mod commands;
 mod diff;
 mod files;
 mod gates;
@@ -26,10 +27,10 @@ use project::open_or_create_session;
 use rambo_session::{Session, list_sessions, session_dir};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use terminal::{CellPos, PtySession, TermSelection, VtRow, plain_text, snapshot_rows_sel, spawn_shell};
+use terminal::{PtySession, TermSelection, VtRow, plain_text, snapshot_rows_sel, spawn_shell};
 use actions::{list_project_files, transcript_from_session};
 use tokio::sync::mpsc;
 
@@ -218,6 +219,7 @@ pub struct RamboApp {
     pub editor_cursor: usize,
     pub session: Session,
     pub sessions: Vec<PathBuf>,
+    pub session_titles: std::collections::HashMap<PathBuf, String>,
     pub transcript: Vec<Item>,
     pub chat_state: gpui::Entity<gpui_component::input::TextareaState>,
     pub chat_scroll: gpui::ScrollHandle,
@@ -398,6 +400,7 @@ impl RamboApp {
             editor_cursor: 0,
             session,
             sessions,
+            session_titles: std::collections::HashMap::new(),
             transcript,
             chat_state,
             chat_scroll: gpui::ScrollHandle::new(),
@@ -551,6 +554,7 @@ impl RamboApp {
         })
         .detach();
         app.refresh_changes();
+        app.refresh_session_titles();
         app
     }
 
@@ -569,17 +573,32 @@ impl RamboApp {
     }
 
     pub fn send_prompt(&mut self, cx: &mut Context<Self>) {
-        let text = self.chat_state.read(cx).value().trim().to_string();
-        if text.is_empty() {
+        let raw = self.chat_state.read(cx).value().trim().to_string();
+        if raw.is_empty() {
             return;
         }
+        let mut prompt_text = raw.clone();
+        if raw.starts_with('/') && !raw.contains('\n') {
+            match self.handle_slash(&raw, cx) {
+                commands::SlashOutcome::Handled => {
+                    self.clear_chat(cx);
+                    cx.notify();
+                    return;
+                }
+                commands::SlashOutcome::Prompt(expanded) => {
+                    prompt_text = expanded;
+                }
+            }
+        }
+        let text = prompt_text;
+        let agent_text = commands::expand_mentions(&self.project, &self.files, &text);
         if self.running {
             match self.send_mode {
                 SendMode::Steer => {
                     if let Some(tx) = &self.steer_tx {
-                        let _ = tx.send(text.clone());
+                        let _ = tx.send(agent_text.clone());
                         self.clear_chat(cx);
-                        self.transcript.push(Item::Info(format!("Queued steering: {}", text)));
+                        self.transcript.push(Item::Info(format!("Queued steering: {}", raw)));
                         self.chat_scroll.scroll_to_bottom();
                         self.status = "Steering queued…".into();
                     } else {
@@ -588,9 +607,9 @@ impl RamboApp {
                 }
                 SendMode::Queue => {
                     if let Some(tx) = &self.follow_tx {
-                        let _ = tx.send(text.clone());
+                        let _ = tx.send(agent_text.clone());
                         self.clear_chat(cx);
-                        self.transcript.push(Item::Info(format!("Queued follow-up: {}", text)));
+                        self.transcript.push(Item::Info(format!("Queued follow-up: {}", raw)));
                         self.chat_scroll.scroll_to_bottom();
                         self.status = "Follow-up queued…".into();
                     } else {
@@ -604,11 +623,17 @@ impl RamboApp {
         let _ = self.snapshots.snapshot("turn");
         self.snapshot_count = self.snapshots.list().len();
         self.clear_chat(cx);
-        self.transcript.push(Item::User(text.clone()));
+        self.transcript.push(Item::User(raw.clone()));
+        if let Some(p) = self.session.path.clone() {
+            let title = raw.trim().lines().next().unwrap_or("").trim().chars().take(64).collect::<String>();
+            if !title.is_empty() && title != "/new" && title != "/clear" {
+                self.session_titles.entry(p).or_insert(title);
+            }
+        }
         self.chat_scroll.scroll_to_bottom();
         self.running = true;
         self.edited = false;
-        self.current_prompt = Some(text.clone());
+        self.current_prompt = Some(agent_text.clone());
         self.status = "Working…".into();
 
         let chain = self.host.settings.provider_chain(&self.host.paths);
@@ -640,7 +665,7 @@ impl RamboApp {
             let mut agent = Agent::new(provider, model, prompt).with_tools(tools);
             agent.messages = seed;
             agent.verify = Some(Arc::new(rambo_host::verify::ProjectVerify::new(verify_project)));
-            let _ = agent.run_with_steering_and_followup(&text, &ctx, Some(&tx), Some(steer_rx), Some(follow_rx)).await;
+            let _ = agent.run_with_steering_and_followup(&agent_text, &ctx, Some(&tx), Some(steer_rx), Some(follow_rx)).await;
         });
         self.run_handle = Some(handle);
 

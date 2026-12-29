@@ -7,6 +7,7 @@ pub mod models;
 pub mod permissions;
 pub mod plugins;
 pub mod prompt;
+pub mod prompts;
 pub mod skills;
 pub mod snapshots;
 pub mod verify;
@@ -26,6 +27,7 @@ pub struct Host {
     pub tools: Vec<Arc<dyn Tool>>,
     pub inventory: Vec<HostTool>,
     pub skills: Vec<skills::Skill>,
+    pub prompts: Vec<prompts::PromptCommand>,
     pub diagnostics: Vec<String>,
     pub lsp: Arc<lsp::LspManager>,
     /// Cached layered base prompt (core/global/project/skills/env);
@@ -111,6 +113,7 @@ impl Host {
 
         let inventory = scan_host_tools(&ctx);
         let skills = skills::load_skills(&paths.root, project, project_trusted);
+        let prompt_commands = prompts::load_prompt_commands(&paths, project, project_trusted);
 
         Self {
             paths,
@@ -120,6 +123,7 @@ impl Host {
             tools,
             inventory,
             skills,
+            prompts: prompt_commands,
             diagnostics,
             lsp: lsp_manager,
             system_prompt_cache: std::cell::RefCell::new(None),

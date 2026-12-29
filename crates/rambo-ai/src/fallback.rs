@@ -33,7 +33,7 @@ impl FallbackProvider {
             let entry = &entries[idx];
             let mut req_for_entry = req.clone();
             req_for_entry.model = entry.model.clone();
-            let mut last_err: Option<String> = None;
+            let mut last_err: Option<String>;
 
             match entry.provider.stream(req_for_entry).await {
                 Err(e) => last_err = Some(e.to_string()),

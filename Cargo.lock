@@ -4892,6 +4892,7 @@ dependencies = [
  "rambo-agent",
  "rambo-ai",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

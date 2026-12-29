@@ -13,6 +13,7 @@ pub mod repo_map;
 pub mod system;
 pub mod todo;
 pub mod util;
+pub mod web;
 
 pub fn coding_tools() -> Vec<Arc<dyn Tool>> {
     vec![
@@ -54,10 +55,15 @@ pub fn system_tools() -> Vec<Arc<dyn Tool>> {
     ]
 }
 
+pub fn web_tools() -> Vec<Arc<dyn Tool>> {
+    vec![Arc::new(web::WebFetchTool), Arc::new(web::WebSearchTool)]
+}
+
 pub fn default_tools() -> Vec<Arc<dyn Tool>> {
     let mut v = coding_tools();
     v.extend(git_tools());
     v.extend(system_tools());
+    v.extend(web_tools());
     v
 }
 

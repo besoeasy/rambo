@@ -377,6 +377,38 @@ pub fn prune_sessions_in_dir(dir: &Path, keep: usize, active: Option<&Path>) -> 
     Ok(removed)
 }
 
+/// Lightweight title lookup from a JSONL session file (stops at first
+/// SessionInfo name or first user message; avoids loading whole history).
+pub fn title_of(path: &Path) -> String {
+    let Ok(file) = fs::File::open(path) else {
+        return "New session".into();
+    };
+    let reader = BufReader::new(file);
+    let mut lines = reader.lines();
+    let _ = lines.next(); // header
+    for line in lines.flatten() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<Entry>(&line) else {
+            continue;
+        };
+        match entry.kind {
+            EntryKind::SessionInfo { name } if !name.trim().is_empty() => {
+                return name.chars().take(80).collect();
+            }
+            EntryKind::Message { message: Message::User { content } } => {
+                let title = content.trim().lines().next().unwrap_or("").trim();
+                if !title.is_empty() && !title.starts_with('[') {
+                    return title.chars().take(64).collect();
+                }
+            }
+            _ => {}
+        }
+    }
+    "New session".into()
+}
+
 pub fn list_sessions(data_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
     let dir = session_dir(data_dir, cwd);
     let Ok(rd) = fs::read_dir(dir) else {
@@ -457,6 +489,17 @@ mod tests {
         let loaded = Session::open(&path).unwrap();
         assert_eq!(loaded.context_messages().len(), 1);
         assert_eq!(loaded.leaf, s.leaf);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn title_of_reads_first_user_message_without_full_open() {
+        let dir = std::env::temp_dir().join(format!("rambo-title-{}", Uuid::new_v4()));
+        let mut s = Session::create(&dir, Path::new("/tmp/p")).unwrap();
+        s.append_message(Message::User { content: "Fix the login crash\nmore detail".into() }).unwrap();
+        s.append_message(Message::Assistant { content: "ok".into(), tool_calls: vec![] }).unwrap();
+        let path = s.path.clone().unwrap();
+        assert_eq!(title_of(&path), "Fix the login crash");
         fs::remove_dir_all(dir).unwrap();
     }
 

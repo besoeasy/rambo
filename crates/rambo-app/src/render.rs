@@ -287,12 +287,16 @@ impl RamboApp {
             .path
             .as_ref()
             .map(|p| {
-                let stem = p.file_stem().unwrap_or_default().to_string_lossy();
-                // "20261228-030738_ddc8dc5b" -> "session ddc8dc5b"
-                let short = stem.rsplit('_').next().unwrap_or(&stem).to_string();
-                format!("session {short}")
+                self.session_titles
+                    .get(p)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+                        let short = stem.rsplit('_').next().unwrap_or(&stem).to_string();
+                        format!("session {short}")
+                    })
             })
-            .unwrap_or_else(|| "scratch session".into());
+            .unwrap_or_else(|| "New session".into());
         let header = div()
             .flex()
             .flex_row()
@@ -453,6 +457,75 @@ impl RamboApp {
             "ctx {} · Σ{} in / {} out",
             self.last_input_tokens, self.usage_total.input_tokens, self.usage_total.output_tokens
         );
+        let chat_value = self.chat_state.read(cx).value().to_string();
+        let slash_query = crate::commands::active_slash_query(&chat_value);
+        let mention_query = if slash_query.is_none() { crate::commands::active_mention_query(&chat_value) } else { None };
+        let mut suggest = div().flex().flex_col().gap_1();
+        let mut has_suggest = false;
+        if let Some(q) = slash_query.clone() {
+            let items = crate::commands::slash_items(&self.host, &q);
+            if !items.is_empty() {
+                has_suggest = true;
+                suggest = suggest.child(div().text_xs().text_color(rgb(MUTED)).px_2().py_1().child("Slash commands"));
+                for item in items {
+                    let name = item.name.clone();
+                    let label = format!("/{}", item.name);
+                    let desc = item.desc.clone();
+                    suggest = suggest.child(
+                        div()
+                            .id(ElementId::from(SharedString::from(format!("slash-{}", item.name))))
+                            .cursor_pointer()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.))
+                            .hover(|s| s.bg(rgb(HOVER)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let value = format!("/{name} ");
+                                this.chat_state.update(cx, |state, cx| state.set_value(value, window, cx));
+                                use gpui::Focusable as _;
+                                let h = this.chat_state.read(cx).focus_handle(cx).clone();
+                                window.focus(&h, cx);
+                                cx.notify();
+                            }))
+                            .child(div().font_family(MONO).text_xs().text_color(rgb(ACCENT)).child(label))
+                            .child(div().flex_1().text_xs().text_color(rgb(MUTED)).child(desc)),
+                    );
+                }
+            }
+        } else if let Some(q) = mention_query.clone() {
+            let items = crate::commands::mention_items(&self.files, &q);
+            if !items.is_empty() {
+                has_suggest = true;
+                suggest = suggest.child(div().text_xs().text_color(rgb(MUTED)).px_2().py_1().child("Attach file (@)"));
+                for path in items {
+                    let p = path.clone();
+                    suggest = suggest.child(
+                        div()
+                            .id(ElementId::from(SharedString::from(format!("mention-{path}"))))
+                            .cursor_pointer()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.))
+                            .hover(|s| s.bg(rgb(HOVER)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let current = this.chat_state.read(cx).value().to_string();
+                                let value = crate::commands::replace_trailing_mention(&current, &p);
+                                this.chat_state.update(cx, |state, cx| state.set_value(value, window, cx));
+                                use gpui::Focusable as _;
+                                let h = this.chat_state.read(cx).focus_handle(cx).clone();
+                                window.focus(&h, cx);
+                                cx.notify();
+                            }))
+                            .child(div().font_family(MONO).text_xs().text_color(rgb(TEXT)).child(path)),
+                    );
+                }
+            }
+        }
+
         col.child(
             // flex_col (not row): the list must size to its content height
             // so overflow_y_scroll has something to scroll. A row wrapper
@@ -482,6 +555,22 @@ impl RamboApp {
                         .flex()
                         .flex_col()
                         .gap_1()
+                        .child(if has_suggest {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .mb_1()
+                                .p_1()
+                                .rounded(px(12.))
+                                .bg(rgb(POPOVER))
+                                .border_1()
+                                .border_color(rgb(BORDER_HI))
+                                .shadow(shadow_popover())
+                                .child(suggest)
+                        } else {
+                            div()
+                        })
                         .child(
                             div()
                                 .flex()

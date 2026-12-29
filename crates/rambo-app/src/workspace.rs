@@ -2,7 +2,7 @@ use crate::RamboApp;
 use crate::terminal::{CellPos, cell_size};
 use crate::theme::*;
 use gpui::prelude::*;
-use gpui::{Context, Div, InteractiveElement, MouseButton, SharedString, Window, div, px, rgb};
+use gpui::{Context, Div, InteractiveElement, MouseButton, Window, div, px, rgb};
 
 impl RamboApp {
     pub(crate) fn render_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {

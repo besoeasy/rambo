@@ -359,7 +359,8 @@ impl RamboApp {
             );
             for s in sessions.into_iter().take(80) {
                 let name = s.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let (label, when) = session_row_parts(&name);
+                let (fallback, when) = session_row_parts(&name);
+                let label = self.session_titles.get(&s).cloned().unwrap_or(fallback);
                 let is_active = active_path.as_ref() == Some(&s);
                 let spath = s.clone();
                 let dpath = s.clone();
