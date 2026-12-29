@@ -59,8 +59,9 @@ if [ "$SKIP_TOOLS" -eq 0 ]; then
   python3 packaging/pack_tools.py packaging/tools.lock.json "$ARCH" "$APPDIR" "${FALLBACK[@]}"
 fi
 
-# 4. appimagetool
+# 4. appimagetool + static type2-runtime (works with FUSE3 or FUSE2)
 APPIMAGETOOL="${APPIMAGETOOL:-}"
+RUNTIME_FILE="${RUNTIME_FILE:-}"
 if [ -z "$APPIMAGETOOL" ]; then
   mkdir -p "$CACHE/bin"
   if [ "$ARCH" = "x86_64" ]; then
@@ -75,15 +76,35 @@ if [ -z "$APPIMAGETOOL" ]; then
   fi
   APPIMAGETOOL="$CACHE/bin/$AT_NAME"
 fi
+if [ -z "$RUNTIME_FILE" ]; then
+  mkdir -p "$CACHE/bin"
+  RT_URL="https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$ARCH"
+  RT_NAME="runtime-$ARCH"
+  if [ ! -s "$CACHE/bin/$RT_NAME" ]; then
+    curl -fL --retry 2 -o "$CACHE/bin/$RT_NAME" "$RT_URL" || true
+  fi
+  RUNTIME_FILE="$CACHE/bin/$RT_NAME"
+fi
 
 OUT="$DIST/Rambo-${VERSION}-${ARCH}.AppImage"
 UPDATE_INFO="gh-releases-zsync|besoeasy|rambo|latest|Rambo-*-${ARCH}.AppImage.zsync"
 rm -f "$OUT" "$OUT.zsync"
 if [ -s "$APPIMAGETOOL" ] && head -c 20 "$APPIMAGETOOL" | grep -q "ELF\|#!"; then
   chmod +x "$APPIMAGETOOL"
+  RUNTIME_ARGS=()
+  if [ -s "$RUNTIME_FILE" ]; then
+    chmod +x "$RUNTIME_FILE"
+    RUNTIME_ARGS=(--runtime-file "$RUNTIME_FILE")
+  else
+    echo "[warn] type2-runtime unavailable; appimagetool may use its default runtime"
+  fi
   echo "== Packing $OUT"
   if [ "$ARCH" = "x86_64" ]; then
-    ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$OUT"
+    if [ ${#RUNTIME_ARGS[@]} -gt 0 ]; then
+      ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream "${RUNTIME_ARGS[@]}" -u "$UPDATE_INFO" "$APPDIR" "$OUT"
+    else
+      ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$OUT"
+    fi
   else
     echo "arm64: run appimagetool for aarch64 on an arm64 host or qemu; copying AppDir"
     tar -C "$DIST" -czf "$DIST/Rambo-${VERSION}-${ARCH}-AppDir.tar.gz" "AppDir-$ARCH"
