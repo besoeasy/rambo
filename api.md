@@ -1,208 +1,87 @@
 # Rambo Local API
 
-Rambo can run as a local daemon:
+Start local daemon:
 
 ```bash
 rambo serve --addr 127.0.0.1:7337
 ```
 
+Optional auth (recommended if not localhost-only):
+
+```bash
+export RAMBO_API_TOKEN=secret
+rambo serve --addr 127.0.0.1:7337
+```
+
+When set, send `Authorization: Bearer <token>` on every request.
+
 Base URL (default): `http://127.0.0.1:7337`
 
-The API is local-first and currently has **no authentication**. Bind to localhost unless you put it behind a trusted proxy.
+## Endpoints
 
-## Health
+### Health
+- `GET /health` → `{ "ok": true, "name": "rambo" }`
 
-### `GET /health`
-
-Response:
-
+### Config
+- `GET /config` → current config (model/base_url/has_api_key/auto_approve/providers)
+- `POST /config` body:
 ```json
-{
-  "ok": true,
-  "name": "rambo"
-}
+{ "model":"gpt-4.1-mini", "base_url":"https://api.openai.com/v1", "api_key":"sk-...", "auto_approve":false }
 ```
 
-## Sessions
+### Sessions
+- `GET /sessions?project=/path` → list sessions for project
+- `POST /sessions` body `{ "project": "/path" }` → create session
+- `GET /sessions/messages?session=/.../session.jsonl` → session title + context messages
+- `POST /sessions/fork` body `{ "session": "/.../session.jsonl", "project": "/path" }` → fork session
 
-### `GET /sessions?project=/path/to/project`
-
-Lists JSONL sessions for a project.
-
-Query params:
-- `project` (optional): project path. Defaults to the configured/default project.
-
-Response:
-
+### Prompt (SSE)
+- `POST /sessions/prompt` body:
 ```json
 {
   "project": "/path/to/project",
-  "sessions": [
-    {
-      "path": "/home/user/.rambo/sessions/--path-to-project--/20261229-123456_abcd1234.jsonl",
-      "title": "Fix the failing test"
-    }
-  ]
-}
-```
-
-### `POST /sessions`
-
-Creates a new session.
-
-Request:
-
-```json
-{
-  "project": "/path/to/project"
-}
-```
-
-Response:
-
-```json
-{
-  "project": "/path/to/project",
-  "session": "/home/user/.rambo/sessions/--path-to-project--/20261229-123456_abcd1234.jsonl"
-}
-```
-
-## Prompt (SSE)
-
-### `POST /sessions/prompt`
-
-Runs a prompt in a session and streams agent events as Server-Sent Events (`text/event-stream`).
-
-Request:
-
-```json
-{
-  "project": "/path/to/project",
-  "session": "/home/user/.rambo/sessions/.../session.jsonl",
+  "session": "/.../session.jsonl",
   "prompt": "Fix the failing test",
-  "yes": true
+  "yes": false,
+  "mode": "build"
 }
 ```
+`mode`: `build` | `review` | `debug` (default `build`).
+Returns `text/event-stream`.
 
-Fields:
-- `prompt` (required): user prompt.
-- `project` (optional): project path; defaults to configured/default project.
-- `session` (optional): existing session JSONL path. If omitted, Rambo uses the newest session for the project or creates one.
-- `yes` (optional, default `false`): auto-approve permission prompts for this run. If `false`, permission behavior follows config; interactive terminal approval is not available over HTTP, so use `yes: true` for non-interactive clients.
+### Run control
+- `POST /runs/{run_id}/cancel`
+- `POST /runs/{run_id}/steer` body `{ "text": "..." }`
+- `POST /runs/{run_id}/followup` body `{ "text": "..." }`
+- `POST /runs/{run_id}/permissions/{perm_id}/answer` body `{ "decision": "allow" }` (`allow|always|yes|deny`)
 
-Example:
+## SSE events (`data:` JSON)
+
+- `run_started` `{type, run_id, project}`
+- `text_delta` `{type, text}`
+- `thinking_delta` `{type, text}`
+- `tool_start` `{type, name, args}`
+- `tool_end` `{type, name, is_error, content}`
+- `permission_request` `{type, run_id, id, tool, args}` (answer via permission endpoint)
+- `fallback` `{type, from, to, error}`
+- `verify_failed` `{type, message}`
+- `compacted` `{type, before, after}`
+- `done` `{type, final_text}`
+- `error` `{type, error}`
+- `cancelled` `{type, run_id}`
+- `session_saved` `{type, session}`
+
+## Example
 
 ```bash
 curl -N http://127.0.0.1:7337/sessions/prompt \
+  -H "Authorization: Bearer $RAMBO_API_TOKEN" \
   -H 'content-type: application/json' \
-  -d '{
-    "project": "/path/to/project",
-    "prompt": "Summarize this repository",
-    "yes": true
-  }'
+  -d '{"project":"/path/to/project","prompt":"Summarize this repo","yes":true,"mode":"review"}'
 ```
 
-Each SSE `data:` line contains a JSON object.
+## Notes
 
-## SSE Event Types
-
-### `text_delta`
-
-```json
-{ "type": "text_delta", "text": "Hello" }
-```
-
-### `thinking_delta`
-
-```json
-{ "type": "thinking_delta", "text": "..." }
-```
-
-### `tool_start`
-
-```json
-{
-  "type": "tool_start",
-  "name": "bash",
-  "args": { "command": "cargo test" }
-}
-```
-
-### `tool_end`
-
-```json
-{
-  "type": "tool_end",
-  "name": "bash",
-  "is_error": false,
-  "content": "exit_code: 0\n..."
-}
-```
-
-### `fallback`
-
-Emitted when provider/model fallback occurs.
-
-```json
-{
-  "type": "fallback",
-  "from": "primary/model-a",
-  "to": "backup/model-b",
-  "error": "..."
-}
-```
-
-### `verify_failed`
-
-```json
-{
-  "type": "verify_failed",
-  "message": "verification command failed..."
-}
-```
-
-### `compacted`
-
-```json
-{
-  "type": "compacted",
-  "before": 48000,
-  "after": 12000
-}
-```
-
-### `done`
-
-```json
-{
-  "type": "done",
-  "final_text": "..."
-}
-```
-
-### `error`
-
-```json
-{
-  "type": "error",
-  "error": "provider error..."
-}
-```
-
-### `session_saved`
-
-Sent after the run is persisted.
-
-```json
-{
-  "type": "session_saved",
-  "session": "/home/user/.rambo/sessions/.../session.jsonl"
-}
-```
-
-## Notes / Current Limits
-
-- No auth/token yet (local trusted use only).
-- No permission-answer endpoint yet for interactive API clients; use `"yes": true` or configure permissions/auto-approve.
-- No cancel/steer endpoint yet.
-- Session listing is project-scoped; pass `project` explicitly for predictable results.
+- No full OpenAPI schema yet.
+- Permission requests block until answered (or timeout) unless `yes:true` / auto-approve applies.
+- API is local daemon oriented; for remote use put behind TLS + auth proxy.

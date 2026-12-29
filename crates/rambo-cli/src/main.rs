@@ -1,12 +1,13 @@
+mod serve;
+
 use clap::{Parser, Subcommand};
 use rambo_agent::{Agent, AgentEvent, Tool};
 use rambo_ai::{FallbackProvider, OpenAiProvider, Provider};
 use rambo_host::permissions::{classify_tool, decide, Decision};
 use rambo_host::{Host, Paths, Settings, TrustStore, default_project, ensure_project};
 use rambo_session::{Session, list_sessions, session_dir, title_of};
-use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
@@ -94,7 +95,7 @@ fn model_from_settings(host: &Host) -> String {
         .unwrap_or_else(|| host.settings.model.clone())
 }
 
-fn open_or_create_session(project: &Path, paths: &Paths, session: Option<PathBuf>) -> Session {
+fn open_or_create_session(project: &std::path::Path, paths: &Paths, session: Option<PathBuf>) -> Session {
     if let Some(p) = session {
         if let Ok(s) = Session::open(&p) { return s; }
     }
@@ -119,7 +120,7 @@ fn print_event(ev: &AgentEvent) {
     }
 }
 
-fn make_agent(host: &Host, project: &Path) -> Agent {
+fn make_agent(host: &Host, project: &std::path::Path) -> Agent {
     let provider = provider_from_settings(host);
     let model = model_from_settings(host);
     let prompt = format!("{}\n\n## Active mode\nMode: BUILD. Implement changes directly, verify them, and keep edits minimal and correct.\n", host.system_prompt());
@@ -136,7 +137,7 @@ async fn main() {
         Commands::Sessions { project } => cmd_sessions(project),
         Commands::Run { prompt, project, session, yes } => cmd_run(prompt, project, session, yes).await,
         Commands::Chat { project, session, yes } => cmd_chat(project, session, yes).await,
-        Commands::Serve { addr } => cmd_serve(addr).await,
+        Commands::Serve { addr } => serve::serve(addr).await,
     }
 }
 
@@ -183,14 +184,12 @@ fn wrap_tools(tools: Vec<Arc<dyn Tool>>, host: &Host, yes: bool) -> Vec<Arc<dyn 
                 Decision::Allow => self.inner.execute(args, ctx).await,
                 Decision::Deny => rambo_agent::ToolResult::err(format!("permission denied: {name}")),
                 Decision::Ask => {
-                    if self.yes {
-                        return self.inner.execute(args, ctx).await;
-                    }
-                    eprintln!("[permission] allow {name}? [y/N/a] ");
+                    if self.yes { return self.inner.execute(args, ctx).await; }
+                    eprintln!("[permission] allow {name}? [y/N] ");
                     let mut line = String::new();
                     if io::stdin().read_line(&mut line).is_err() { return rambo_agent::ToolResult::err("permission denied"); }
                     match line.trim().to_lowercase().as_str() {
-                        "y" | "yes" | "a" | "always" => self.inner.execute(args, ctx).await,
+                        "y" | "yes" => self.inner.execute(args, ctx).await,
                         _ => rambo_agent::ToolResult::err(format!("permission denied: {name}")),
                     }
                 }
@@ -201,7 +200,7 @@ fn wrap_tools(tools: Vec<Arc<dyn Tool>>, host: &Host, yes: bool) -> Vec<Arc<dyn 
     tools.into_iter().map(|t| Arc::new(CliPermTool { inner: t, rules: rules.clone(), yes }) as Arc<dyn Tool>).collect()
 }
 
-async fn load_host(project: &Path) -> Host {
+async fn load_host(project: &std::path::Path) -> Host {
     let paths = Paths::default();
     let trusted = TrustStore::load(&paths).is_trusted(project);
     Host::load(paths, project, trusted).await
@@ -216,13 +215,10 @@ async fn cmd_run(prompt: String, project: Option<PathBuf>, session: Option<PathB
     agent.messages = sess.context_messages();
     let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
     let printer = tokio::spawn(async move { while let Some(ev) = rx.recv().await { print_event(&ev); } });
+    let _ = sess.append_message(rambo_ai::Message::User { content: prompt.clone() });
     let _ = agent.run(&prompt, &host.ctx, Some(&tx)).await;
     drop(tx);
     let _ = printer.await;
-    // persist messages added after seed? agent.messages contains full history; easiest to save by reopening as fresh write not ideal.
-    // Minimal: append user+assistant final from this run by scanning tail.
-    let _ = sess.append_message(rambo_ai::Message::User { content: prompt });
-    // final answer is last assistant in agent.messages
     if let Some(rambo_ai::Message::Assistant { content, tool_calls }) = agent.messages.iter().rev().find(|m| matches!(m, rambo_ai::Message::Assistant { .. })).cloned() {
         let _ = sess.append_message(rambo_ai::Message::Assistant { content, tool_calls });
     }
@@ -269,98 +265,4 @@ async fn cmd_chat(project: Option<PathBuf>, session: Option<PathBuf>, yes: bool)
             let _ = sess.append_message(rambo_ai::Message::Assistant { content, tool_calls });
         }
     }
-}
-
-#[derive(Deserialize)]
-struct ServePromptReq {
-    project: Option<String>,
-    session: Option<String>,
-    prompt: String,
-    yes: Option<bool>,
-}
-#[derive(Serialize)]
-struct ApiError { error: String }
-#[derive(Serialize)]
-struct SessionInfo { path: String, title: String }
-
-async fn cmd_serve(addr: String) {
-    use axum::{routing::{get, post}, Router, Json, extract::Query};
-    use axum::response::sse::{Event, Sse};
-    use std::convert::Infallible;
-    use futures_util::stream::Stream;
-
-    async fn health() -> Json<serde_json::Value> { Json(serde_json::json!({"ok":true,"name":"rambo"})) }
-
-    #[derive(Deserialize)]
-    struct SessionsQuery { project: Option<String> }
-    async fn sessions(Query(q): Query<SessionsQuery>) -> Json<serde_json::Value> {
-        let project = resolve_project(q.project.map(PathBuf::from));
-        let paths = Paths::default();
-        let items: Vec<SessionInfo> = list_sessions(&paths.root, &project).into_iter().map(|p| SessionInfo { title: title_of(&p), path: p.display().to_string() }).collect();
-        Json(serde_json::json!({"project": project, "sessions": items}))
-    }
-
-    async fn create_session(Json(body): Json<SessionsQuery>) -> Json<serde_json::Value> {
-        let project = resolve_project(body.project.map(PathBuf::from));
-        let paths = Paths::default();
-        let dir = session_dir(&paths.root, &project);
-        let sess = Session::create(&dir, &project).unwrap_or_else(|_| Session::create_in_memory(project.to_string_lossy().into_owned()));
-        Json(serde_json::json!({"project": project, "session": sess.path.map(|p| p.display().to_string())}))
-    }
-
-    async fn prompt(Json(req): Json<ServePromptReq>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-        let project = resolve_project(req.project.map(PathBuf::from));
-        let session_path = req.session.map(PathBuf::from);
-        let yes = req.yes.unwrap_or(false);
-        let prompt = req.prompt;
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        tokio::spawn(async move {
-            let mut host = load_host(&project).await;
-            host.tools = wrap_tools(host.tools.clone(), &host, yes || host.settings.auto_approve);
-            let mut sess = open_or_create_session(&project, &host.paths, session_path);
-            let mut agent = make_agent(&host, &project);
-            agent.messages = sess.context_messages();
-            let (atx, mut arx) = mpsc::unbounded_channel::<AgentEvent>();
-            let tx2 = tx.clone();
-            let forward = tokio::spawn(async move {
-                while let Some(ev) = arx.recv().await {
-                    let payload = match &ev {
-                        AgentEvent::TextDelta(d) => serde_json::json!({"type":"text_delta","text":d}),
-                        AgentEvent::ThinkingDelta(d) => serde_json::json!({"type":"thinking_delta","text":d}),
-                        AgentEvent::ToolStart { name, arguments, .. } => serde_json::json!({"type":"tool_start","name":name,"args":arguments}),
-                        AgentEvent::ToolEnd { name, is_error, content, .. } => serde_json::json!({"type":"tool_end","name":name,"is_error":is_error,"content":content}),
-                        AgentEvent::ProviderFallback { from,to,error } => serde_json::json!({"type":"fallback","from":from,"to":to,"error":error}),
-                        AgentEvent::VerifyFailed(msg) => serde_json::json!({"type":"verify_failed","message":msg}),
-                        AgentEvent::Done { final_text } => serde_json::json!({"type":"done","final_text":final_text}),
-                        AgentEvent::Error(e) => serde_json::json!({"type":"error","error":e}),
-                        AgentEvent::Compacted { before_tokens, after_tokens } => serde_json::json!({"type":"compacted","before":before_tokens,"after":after_tokens}),
-                        _ => continue,
-                    };
-                    let _ = tx2.send(payload.to_string());
-                }
-            });
-            let _ = sess.append_message(rambo_ai::Message::User { content: prompt.clone() });
-            let _ = agent.run(&prompt, &host.ctx, Some(&atx)).await;
-            drop(atx);
-            let _ = forward.await;
-            if let Some(rambo_ai::Message::Assistant { content, tool_calls }) = agent.messages.iter().rev().find(|m| matches!(m, rambo_ai::Message::Assistant { .. })).cloned() {
-                let _ = sess.append_message(rambo_ai::Message::Assistant { content, tool_calls });
-            }
-            let _ = tx.send(serde_json::json!({"type":"session_saved","session":sess.path.map(|p| p.display().to_string())}).to_string());
-        });
-
-        let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-            rx.recv().await.map(|msg| (Ok::<_, Infallible>(Event::default().data(msg)), rx))
-        });
-        Sse::new(stream)
-    }
-
-    let app = Router::new()
-        .route("/health", get(health))
-        .route("/sessions", get(sessions).post(create_session))
-        .route("/sessions/prompt", post(prompt));
-
-    let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind");
-    eprintln!("rambo serve listening on http://{addr}");
-    axum::serve(listener, app).await.expect("serve");
 }
