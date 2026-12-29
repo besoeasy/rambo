@@ -11,10 +11,13 @@ Linux AI agent (CLI + local API). Uses OpenAI-compatible providers, tool-calling
 
 ## CLI
 
+Run `rambo` in a project directory to open chat for that directory by default.
+
 ```bash
-./target/release/rambo run "fix the failing test" --project /path/to/project
+./target/release/rambo                               # chat in current directory
+./target/release/rambo run "fix the failing test"    # run in current directory
 ./target/release/rambo chat --project /path/to/project
-./target/release/rambo sessions --project /path/to/project
+./target/release/rambo sessions                      # sessions for current directory
 ./target/release/rambo config --model gpt-4.1-mini --base_url https://api.openai.com/v1 --api_key sk-...
 ```
 

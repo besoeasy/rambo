@@ -40,11 +40,7 @@ fn auth(headers: &HeaderMap, state: &AppState) -> Result<(), (StatusCode, Json<A
 }
 
 fn resolve_project(project: Option<String>) -> PathBuf {
-    let p = project.map(PathBuf::from).unwrap_or_else(|| {
-        let settings = Settings::load(&Paths::default());
-        let pr = settings.default_project.trim();
-        if pr.is_empty() { default_project() } else { PathBuf::from(pr) }
-    });
+    let p = project.map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| default_project()));
     ensure_project(&p).unwrap_or_else(|_| { let _ = std::fs::create_dir_all(&p); p })
 }
 

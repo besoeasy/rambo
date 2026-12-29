@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 #[command(name = "rambo", version, about = "Rambo: Linux AI agent CLI + local API")]
 struct Cli {
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
@@ -63,11 +63,7 @@ enum Commands {
 }
 
 fn resolve_project(project: Option<PathBuf>) -> PathBuf {
-    let p = project.unwrap_or_else(|| {
-        let settings = Settings::load(&Paths::default());
-        let p = settings.default_project.trim();
-        if p.is_empty() { default_project() } else { PathBuf::from(p) }
-    });
+    let p = project.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| default_project()));
     ensure_project(&p).unwrap_or_else(|_| {
         let _ = std::fs::create_dir_all(&p);
         p
@@ -132,7 +128,7 @@ fn make_agent(host: &Host, project: &std::path::Path) -> Agent {
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
-    match cli.command {
+    match cli.command.unwrap_or(Commands::Chat { project: None, session: None, yes: false }) {
         Commands::Config { model, base_url, api_key, auto_approve } => cmd_config(model, base_url, api_key, auto_approve),
         Commands::Sessions { project } => cmd_sessions(project),
         Commands::Run { prompt, project, session, yes } => cmd_run(prompt, project, session, yes).await,
