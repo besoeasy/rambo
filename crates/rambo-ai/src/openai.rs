@@ -34,14 +34,9 @@ impl OpenAiProvider {
         }
     }
 
+    /// Default provider (provider settings are configured via `/connect`).
     pub fn from_env() -> Self {
-        let base = std::env::var("RAMBO_BASE_URL")
-            .or_else(|_| std::env::var("OPENAI_BASE_URL"))
-            .unwrap_or_else(|_| "https://api.openai.com/v1".into());
-        let key = std::env::var("RAMBO_API_KEY")
-            .or_else(|_| std::env::var("OPENAI_API_KEY"))
-            .ok();
-        Self::new(base, key)
+        Self::new("https://api.openai.com/v1", None)
     }
 
     fn chat_request(&self, req: &CompletionRequest) -> Value {

@@ -180,6 +180,27 @@ impl Settings {
         }
     }
 
+    /// Whether a provider has been explicitly configured (via `/connect` or
+    /// settings/config). Fresh defaults do not count as a connected provider.
+    pub fn has_provider(&self) -> bool {
+        if self
+            .providers
+            .iter()
+            .any(|p| p.enabled && !p.base_url.trim().is_empty() && !p.model.trim().is_empty())
+        {
+            return true;
+        }
+        let legacy_key = self
+            .api_key
+            .as_deref()
+            .map(|k| !k.trim().is_empty())
+            .unwrap_or(false);
+        let legacy_base = !self.base_url.trim().is_empty()
+            && self.base_url.trim_end_matches('/') != default_base_url().trim_end_matches('/');
+        let legacy_model = !self.model.trim().is_empty() && self.model.trim() != default_model();
+        legacy_key || legacy_base || legacy_model
+    }
+
     /// Enabled providers sorted highest priority first. Falls back to legacy
     /// single-provider settings if no provider entries are configured.
     pub fn provider_chain(&self, paths: &Paths) -> Vec<ProviderConfig> {
@@ -193,13 +214,9 @@ impl Settings {
             list.push(ProviderConfig::from_legacy(self));
         }
         let single = list.len() == 1;
-        let env_key = std::env::var("RAMBO_API_KEY")
-            .or_else(|_| std::env::var("OPENAI_API_KEY"))
-            .ok()
-            .filter(|k| !k.trim().is_empty());
         for p in &mut list {
             if p.api_key.as_deref().map_or(true, |k| k.trim().is_empty()) {
-                p.api_key = if single { self.resolve_api_key(paths) } else { env_key.clone() };
+                p.api_key = if single { self.resolve_api_key(paths) } else { None };
             }
         }
         for (i, p) in list.iter_mut().enumerate() {
@@ -224,7 +241,7 @@ impl Settings {
         fs::write(paths.settings_file(), serde_json::to_string_pretty(&clean).unwrap())
     }
 
-    /// Resolve API key: settings -> auth.json -> env.
+    /// Resolve API key from settings or legacy auth.json.
     pub fn resolve_api_key(&self, paths: &Paths) -> Option<String> {
         if let Some(k) = &self.api_key {
             if !k.is_empty() {
@@ -242,17 +259,12 @@ impl Settings {
                 }
             }
         }
-        std::env::var("RAMBO_API_KEY")
-            .or_else(|_| std::env::var("OPENAI_API_KEY"))
-            .ok()
-            .filter(|k| !k.is_empty())
+        None
     }
 
-    /// Resolve base URL: env overrides for local use, else settings.
+    /// Base URL from provider settings.
     pub fn resolve_base_url(&self) -> String {
-        std::env::var("RAMBO_BASE_URL")
-            .or_else(|_| std::env::var("OPENAI_BASE_URL"))
-            .unwrap_or_else(|_| self.base_url.clone())
+        self.base_url.clone()
     }
 }
 
@@ -328,5 +340,17 @@ mod provider_tests {
         s.providers = vec![p("one", 100, true)];
         let chain = s.provider_chain(&Paths::with_root("/tmp/rambo-test"));
         assert_eq!(chain[0].api_key.as_deref(), Some("legacy-key"));
+    }
+
+    #[test]
+    fn fresh_defaults_are_not_a_configured_provider() {
+        let s = Settings::default();
+        assert!(!s.has_provider());
+        let mut keyed = Settings::default();
+        keyed.api_key = Some("sk-test".into());
+        assert!(keyed.has_provider());
+        let mut local = Settings::default();
+        local.base_url = "http://localhost:11434/v1".into();
+        assert!(local.has_provider());
     }
 }

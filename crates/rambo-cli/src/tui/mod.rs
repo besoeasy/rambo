@@ -5,7 +5,7 @@ mod app;
 mod commands;
 mod ui;
 
-use app::{App, AppAction, PermissionPrompt};
+use app::{App, AppAction, ConnectInfo, PermissionPrompt};
 use crossterm::event::{Event, EventStream};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -15,6 +15,7 @@ use futures_util::StreamExt;
 use rambo_agent::{Agent, AgentEvent, Tool, ToolContext, ToolResult};
 use rambo_ai::Message;
 use rambo_host::Host;
+use rambo_host::config::ProviderConfig;
 use rambo_host::permissions::{Decision, PermissionRule, classify_tool, decide};
 use rambo_session::{Session, list_sessions, session_dir, title_of};
 use ratatui::Terminal;
@@ -26,21 +27,29 @@ use tokio::sync::{mpsc, oneshot};
 
 pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: bool) -> io::Result<()> {
     let project = super::resolve_project(project);
-    let host = super::load_host(&project).await;
+    let mut host = super::load_host(&project).await;
     let mut session = super::open_or_create_session(&project, &host.paths, session_path);
     let catalog = commands::build_commands(&host.prompts);
-    let model = host
-        .settings
-        .provider_chain(&host.paths)
-        .first()
-        .map(|p| p.model.clone())
-        .unwrap_or_else(|| host.settings.model.clone());
+    let has_provider = host.settings.has_provider();
+    let model = if has_provider {
+        host.settings
+            .provider_chain(&host.paths)
+            .first()
+            .map(|p| p.model.clone())
+            .unwrap_or_else(|| host.settings.model.clone())
+    } else {
+        "no provider".into()
+    };
     let mut app = App::new(
         project.display().to_string(),
         model,
         session_label(&session),
         catalog,
     );
+    if !has_provider {
+        app.push_system("No provider configured. Run /connect to connect a provider.".into());
+        app.status = "No provider — /connect".into();
+    }
 
     let (ask_tx, mut ask_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
@@ -68,9 +77,8 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
             maybe = events.next() => {
                 match maybe {
                     Some(Ok(Event::Key(key))) => {
-                        let action = app.handle_key(key);
-                        if let AppAction::Submit(text) = action {
-                            handle_submit(
+                        match app.handle_key(key) {
+                            AppAction::Submit(text) => handle_submit(
                                 text,
                                 &mut app,
                                 &mut agent,
@@ -81,7 +89,17 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &ev_tx,
                                 &done_tx,
                                 yes,
-                            );
+                            ),
+                            AppAction::Connect(info) => handle_connect(
+                                info,
+                                &mut app,
+                                &mut agent,
+                                &mut host,
+                                &project,
+                                &ask_tx,
+                                yes,
+                            ),
+                            AppAction::None | AppAction::Quit => {}
                         }
                     }
                     Some(Ok(Event::Paste(text))) => app.handle_paste(&text),
@@ -159,6 +177,23 @@ fn handle_submit(
                 push_help(app);
                 return;
             }
+            "connect" => {
+                if app.busy {
+                    app.push_system("Wait for the current turn before connecting a provider.".into());
+                    return;
+                }
+                let chain = host.settings.provider_chain(&host.paths);
+                let top = chain.first();
+                let base = top
+                    .map(|p| p.base_url.clone())
+                    .unwrap_or_else(|| host.settings.base_url.clone());
+                let model = top
+                    .map(|p| p.model.clone())
+                    .unwrap_or_else(|| host.settings.model.clone());
+                let key = top.and_then(|p| p.api_key.clone()).unwrap_or_default();
+                app.start_connect(base, model, key);
+                return;
+            }
             "new" => {
                 if app.busy {
                     app.push_system("Wait for the current turn before starting a new session.".into());
@@ -201,6 +236,65 @@ fn handle_submit(
     start_turn(app, agent, session, host, ev_tx, done_tx, text.clone(), text);
 }
 
+fn handle_connect(
+    info: ConnectInfo,
+    app: &mut App,
+    agent: &mut Option<Agent>,
+    host: &mut Host,
+    project: &Path,
+    ask_tx: &mpsc::UnboundedSender<PermissionPrompt>,
+    yes: bool,
+) {
+    let mut settings = host.settings.clone();
+    let existing = settings
+        .providers
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.enabled)
+        .max_by_key(|(_, p)| p.effective_priority())
+        .map(|(i, _)| i)
+        .or_else(|| if settings.providers.is_empty() { None } else { Some(0) });
+    let base_url = info.base_url.clone();
+    let has_key = info.api_key.is_some();
+    if let Some(i) = existing {
+        let p = &mut settings.providers[i];
+        p.base_url = info.base_url;
+        p.api_key = info.api_key;
+        p.model = info.model;
+        p.enabled = true;
+    } else {
+        settings.providers.push(ProviderConfig {
+            name: "Default".into(),
+            base_url: info.base_url,
+            api_key: info.api_key,
+            model: info.model,
+            priority: 100,
+            enabled: true,
+        });
+    }
+    settings.sync_legacy_from_primary();
+    if let Err(e) = settings.save(&host.paths) {
+        app.push_error(format!("Failed to save provider: {e}"));
+        app.status = "Ready".into();
+        return;
+    }
+    host.settings = rambo_host::Settings::load(&host.paths);
+    if let Some(a) = agent.as_mut() {
+        a.provider = super::provider_from_settings(host);
+        a.model = super::model_from_settings(host);
+    } else {
+        *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone()));
+    }
+    app.model = super::model_from_settings(host);
+    app.status = "Ready".into();
+    app.push_system(format!(
+        "Connected: model {} at {} ({})",
+        app.model,
+        base_url,
+        if has_key { "API key saved" } else { "no API key" }
+    ));
+}
+
 fn start_turn(
     app: &mut App,
     agent: &mut Option<Agent>,
@@ -211,6 +305,10 @@ fn start_turn(
     display: String,
     prompt: String,
 ) {
+    if !host.settings.has_provider() {
+        app.push_system("No provider configured. Run /connect to set one.".into());
+        return;
+    }
     let Some(mut a) = agent.take() else {
         app.push_system("Still running — wait for the current turn to finish.".into());
         return;

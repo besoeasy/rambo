@@ -11,6 +11,28 @@ pub struct PermissionPrompt {
     pub respond: oneshot::Sender<bool>,
 }
 
+#[derive(Clone, Debug)]
+pub struct ConnectInfo {
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub model: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectStep {
+    BaseUrl,
+    ApiKey,
+    Model,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConnectWizard {
+    pub step: ConnectStep,
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryKind {
     User,
@@ -30,6 +52,7 @@ pub struct Entry {
 pub enum AppAction {
     None,
     Submit(String),
+    Connect(ConnectInfo),
     Quit,
 }
 
@@ -49,6 +72,7 @@ pub struct App {
     pub scroll_back: usize,
     pub auto_scroll: bool,
     pub permissions: VecDeque<PermissionPrompt>,
+    pub connect: Option<ConnectWizard>,
     pub should_quit: bool,
 }
 
@@ -70,10 +94,33 @@ impl App {
             scroll_back: 0,
             auto_scroll: true,
             permissions: VecDeque::new(),
+            connect: None,
             should_quit: false,
         };
         app.push_system("Type a prompt, or / for commands. Tab completes, Ctrl+C exits.".into());
         app
+    }
+
+    pub fn start_connect(&mut self, base_url: String, model: String, api_key: String) {
+        self.connect = Some(ConnectWizard {
+            step: ConnectStep::BaseUrl,
+            base_url: base_url.clone(),
+            api_key,
+            model,
+        });
+        self.set_input_text(base_url);
+        self.suggestions.clear();
+        self.show_suggestions = false;
+        self.selected = 0;
+        self.status = "Connect: Base URL".into();
+        self.push_system(
+            "Connect provider — enter Base URL, API key (optional), and model. Esc cancels.".into(),
+        );
+    }
+
+    fn set_input_text(&mut self, text: String) {
+        self.input = text.chars().collect();
+        self.cursor = self.input.len();
     }
 
     pub fn input_string(&self) -> String {
@@ -120,6 +167,9 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.should_quit = true;
             return AppAction::Quit;
+        }
+        if self.connect.is_some() {
+            return self.handle_connect_key(key);
         }
         if !self.permissions.is_empty() {
             return self.handle_permission_key(key);
@@ -238,6 +288,131 @@ impl App {
         }
     }
 
+    fn handle_connect_key(&mut self, key: KeyEvent) -> AppAction {
+        let Some(step) = self.connect.as_ref().map(|w| w.step) else {
+            return AppAction::None;
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.connect = None;
+                self.set_input_text(String::new());
+                self.suggestions.clear();
+                self.show_suggestions = false;
+                self.selected = 0;
+                self.status = "Ready".into();
+                self.push_system("Connection cancelled.".into());
+                AppAction::None
+            }
+            KeyCode::Enter => match step {
+                ConnectStep::BaseUrl => {
+                    let val = self.input_string().trim().to_string();
+                    if val.is_empty()
+                        || !(val.starts_with("http://") || val.starts_with("https://"))
+                    {
+                        self.push_error("Base URL must start with http:// or https://".into());
+                        return AppAction::None;
+                    }
+                    let api_key = self
+                        .connect
+                        .as_mut()
+                        .map(|w| {
+                            w.base_url = val;
+                            w.step = ConnectStep::ApiKey;
+                            w.api_key.clone()
+                        })
+                        .unwrap_or_default();
+                    self.set_input_text(api_key);
+                    self.status = "Connect: API key".into();
+                    AppAction::None
+                }
+                ConnectStep::ApiKey => {
+                    let val = self.input_string().trim().to_string();
+                    let model = self
+                        .connect
+                        .as_mut()
+                        .map(|w| {
+                            w.api_key = val;
+                            w.step = ConnectStep::Model;
+                            w.model.clone()
+                        })
+                        .unwrap_or_default();
+                    self.set_input_text(model);
+                    self.status = "Connect: Model".into();
+                    AppAction::None
+                }
+                ConnectStep::Model => {
+                    let val = self.input_string().trim().to_string();
+                    if val.is_empty() {
+                        self.push_error("Model is required.".into());
+                        return AppAction::None;
+                    }
+                    let Some(wiz) = self.connect.take() else {
+                        return AppAction::None;
+                    };
+                    let info = ConnectInfo {
+                        base_url: wiz.base_url,
+                        api_key: if wiz.api_key.trim().is_empty() {
+                            None
+                        } else {
+                            Some(wiz.api_key)
+                        },
+                        model: val,
+                    };
+                    self.set_input_text(String::new());
+                    self.suggestions.clear();
+                    self.show_suggestions = false;
+                    self.selected = 0;
+                    self.status = "Connecting…".into();
+                    AppAction::Connect(info)
+                }
+            },
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.set_input_text(String::new());
+                AppAction::None
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.input.insert(self.cursor, c);
+                self.cursor += 1;
+                AppAction::None
+            }
+            KeyCode::Backspace => {
+                if self.cursor > 0 {
+                    self.cursor -= 1;
+                    self.input.remove(self.cursor);
+                }
+                AppAction::None
+            }
+            KeyCode::Delete => {
+                if self.cursor < self.input.len() {
+                    self.input.remove(self.cursor);
+                }
+                AppAction::None
+            }
+            KeyCode::Left => {
+                self.cursor = self.cursor.saturating_sub(1);
+                AppAction::None
+            }
+            KeyCode::Right => {
+                if self.cursor < self.input.len() {
+                    self.cursor += 1;
+                }
+                AppAction::None
+            }
+            KeyCode::Home => {
+                self.cursor = 0;
+                AppAction::None
+            }
+            KeyCode::End => {
+                self.cursor = self.input.len();
+                AppAction::None
+            }
+            _ => AppAction::None,
+        }
+    }
+
     fn handle_permission_key(&mut self, key: KeyEvent) -> AppAction {
         let approve = match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => Some(true),
@@ -258,7 +433,9 @@ impl App {
             self.input.insert(self.cursor, c);
             self.cursor += 1;
         }
-        self.refresh_suggestions();
+        if self.connect.is_none() {
+            self.refresh_suggestions();
+        }
     }
 
     pub fn push_user(&mut self, text: impl Into<String>) {

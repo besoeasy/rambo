@@ -1,7 +1,7 @@
 //! Rendering: header, transcript, command popup, composer, footer and
 //! inline permission modal.
 
-use crate::tui::app::{App, Entry, EntryKind};
+use crate::tui::app::{App, ConnectStep, Entry, EntryKind};
 use ratatui::Frame;
 use ratatui::prelude::Stylize;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -159,10 +159,26 @@ fn draw_suggestions(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
+    let (title, border) = if let Some(w) = &app.connect {
+        let t = match w.step {
+            ConnectStep::BaseUrl => " /connect · Base URL (Enter next · Esc cancel) ",
+            ConnectStep::ApiKey => " /connect · API key optional (Enter next · Esc cancel) ",
+            ConnectStep::Model => " /connect · Model (Enter save · Esc cancel) ",
+        };
+        (t.to_string(), Color::Yellow)
+    } else if app.busy {
+        (" Message (running…) ".to_string(), Color::Yellow)
+    } else {
+        (" Message ".to_string(), Color::Cyan)
+    };
+    let is_api_key = matches!(
+        app.connect.as_ref().map(|w| w.step),
+        Some(ConnectStep::ApiKey)
+    );
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::new().fg(if app.busy { Color::Yellow } else { Color::Cyan }))
-        .title(if app.busy { " Message (running…) " } else { " Message " });
+        .border_style(Style::new().fg(border))
+        .title(title);
     let inner = block.inner(area);
     let width = inner.width.max(1) as usize;
     let start = if app.cursor >= width {
@@ -171,7 +187,12 @@ fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
         0
     };
     let end = (start + width).min(app.input.len());
-    let visible: String = app.input[start..end].iter().collect();
+    let raw: String = app.input[start..end].iter().collect();
+    let visible: String = if is_api_key {
+        raw.chars().map(|_| '•').collect()
+    } else {
+        raw
+    };
     frame.render_widget(Paragraph::new(visible).block(block), area);
     if app.permissions.is_empty() && inner.width > 0 && inner.height > 0 {
         let x = inner.x + app.cursor.saturating_sub(start) as u16;
@@ -182,15 +203,17 @@ fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let busy = if app.busy { "[running] " } else { "" };
+    let hints = if app.connect.is_some() {
+        "Enter next · Esc cancel · Ctrl+U clear"
+    } else {
+        "Enter send · / commands · Tab complete · PgUp/PgDn scroll · Ctrl+C quit"
+    };
     let line = Line::from(vec![
         Span::styled(
             format!(" {busy}{}  ", app.status),
             Style::new().fg(if app.busy { Color::Yellow } else { Color::DarkGray }),
         ),
-        Span::styled(
-            "Enter send · / commands · Tab complete · PgUp/PgDn scroll · Ctrl+C quit",
-            Style::new().fg(Color::DarkGray),
-        ),
+        Span::styled(hints, Style::new().fg(Color::DarkGray)),
     ]);
     frame.render_widget(Paragraph::new(line), area);
 }

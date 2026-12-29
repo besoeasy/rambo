@@ -210,6 +210,10 @@ async fn load_host(project: &std::path::Path) -> Host {
 async fn cmd_run(prompt: String, project: Option<PathBuf>, session: Option<PathBuf>, yes: bool) {
     let project = resolve_project(project);
     let mut host = load_host(&project).await;
+    if !host.settings.has_provider() {
+        eprintln!("No provider configured. Run `rambo` and use /connect to set one.");
+        return;
+    }
     host.tools = wrap_tools(host.tools.clone(), &host, yes || host.settings.auto_approve);
     let mut sess = open_or_create_session(&project, &host.paths, session);
     let mut agent = make_agent(&host, &project);

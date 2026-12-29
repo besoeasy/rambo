@@ -1199,7 +1199,6 @@ dependencies = [
  "globset",
  "rambo-agent",
  "rambo-ai",
- "rambo-session",
  "rambo-tools",
  "serde",
  "serde_json",

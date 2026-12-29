@@ -213,6 +213,12 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
     let task = tokio::spawn(async move {
         let pending = pending_for_task;
         let mut host = load_host(&project).await;
+        if !host.settings.has_provider() {
+            let _ = tx.send(serde_json::json!({"type":"error","error":"No provider configured. Run /connect in the Rambo TUI to set one."}).to_string());
+            let _ = tx.send(serde_json::json!({"type":"done","final_text":""}).to_string());
+            runs.lock().unwrap().remove(&run_id2);
+            return;
+        }
         host.tools = wrap_tools(host.tools.clone(), host.settings.permissions.clone(), yes || host.settings.auto_approve, pending.clone(), tx.clone(), run_id2.clone());
         let mut sess = open_or_create(&project, &host.paths, session_path);
         let provider = provider_from_settings(&host);

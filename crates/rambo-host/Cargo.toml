@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 rambo-ai = { path = "../rambo-ai" }
 rambo-agent = { path = "../rambo-agent" }
-rambo-session = { path = "../rambo-session" }
 rambo-tools = { path = "../rambo-tools" }
 serde.workspace = true
 serde_json.workspace = true
