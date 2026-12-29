@@ -1,0 +1,228 @@
+//! Rendering: header, transcript, command popup, composer, footer and
+//! inline permission modal.
+
+use crate::tui::app::{App, Entry, EntryKind};
+use ratatui::Frame;
+use ratatui::prelude::Stylize;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let area = frame.area();
+    let suggest_h = if app.show_suggestions && !app.suggestions.is_empty() {
+        (app.suggestions.len().min(8) as u16) + 2
+    } else {
+        0
+    };
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(suggest_h),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .split(area);
+
+    draw_header(frame, chunks[0], app);
+    draw_transcript(frame, chunks[1], app);
+    if suggest_h > 0 {
+        draw_suggestions(frame, chunks[2], app);
+    }
+    draw_composer(frame, chunks[3], app);
+    draw_footer(frame, chunks[4], app);
+    if let Some(p) = app.permissions.front() {
+        draw_permission(frame, area, &p.tool, &p.detail);
+    }
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
+    let title = format!(" Rambo  {} ", app.project);
+    let meta = format!(" {}  session {} ", app.model, app.session);
+    let line = Line::from(vec![
+        Span::styled(title, Style::new().fg(Color::Black).bg(Color::Cyan).bold()),
+        Span::raw(" "),
+        Span::styled(meta, Style::new().fg(Color::DarkGray)),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn entry_lines(entry: &Entry) -> Vec<Line<'static>> {
+    let mut out = Vec::new();
+    let text = entry.text.clone();
+    match entry.kind {
+        EntryKind::User => {
+            for (i, part) in split_lines(&text).into_iter().enumerate() {
+                let prefix = if i == 0 { "› " } else { "  " };
+                out.push(Line::from(vec![
+                    Span::styled(prefix, Style::new().fg(Color::Cyan).bold()),
+                    Span::styled(part.to_string(), Style::new().fg(Color::White).bold()),
+                ]));
+            }
+        }
+        EntryKind::Assistant => {
+            for part in split_lines(&text) {
+                out.push(Line::from(vec![
+                    Span::styled("● ", Style::new().fg(Color::Magenta).bold()),
+                    Span::raw(part.to_string()),
+                ]));
+            }
+        }
+        EntryKind::Tool => {
+            let status = entry.status.as_deref().unwrap_or("");
+            let color = match status {
+                "ok" => Color::Green,
+                "error" => Color::Red,
+                "running" => Color::Yellow,
+                _ => Color::Gray,
+            };
+            out.push(Line::from(vec![
+                Span::styled("  ⚙ ", Style::new().fg(Color::DarkGray)),
+                Span::styled(entry.text.clone(), Style::new().fg(Color::Gray)),
+                Span::styled(format!("  {status}"), Style::new().fg(color)),
+            ]));
+        }
+        EntryKind::System => {
+            for part in split_lines(&text) {
+                out.push(Line::from(Span::styled(
+                    format!("  • {part}"),
+                    Style::new().fg(Color::DarkGray),
+                )));
+            }
+        }
+        EntryKind::Error => {
+            for part in split_lines(&text) {
+                out.push(Line::from(Span::styled(
+                    format!("  ! {part}"),
+                    Style::new().fg(Color::Red),
+                )));
+            }
+        }
+    }
+    out
+}
+
+fn split_lines(s: &str) -> Vec<&str> {
+    let v: Vec<&str> = s.split('\n').collect();
+    if v.is_empty() { vec![""] } else { v }
+}
+
+fn draw_transcript(frame: &mut Frame, area: Rect, app: &mut App) {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for (i, entry) in app.entries.iter().enumerate() {
+        if i > 0 {
+            lines.push(Line::raw(""));
+        }
+        lines.extend(entry_lines(entry));
+    }
+    let paragraph = Paragraph::new(lines)
+        .wrap(Wrap { trim: false })
+        .style(Style::new().bg(Color::Reset));
+    let width = area.width.max(1);
+    let height = area.height as usize;
+    let total = paragraph.line_count(width);
+    let max_scroll = total.saturating_sub(height);
+    let offset = if app.auto_scroll {
+        max_scroll
+    } else {
+        max_scroll.saturating_sub(app.scroll_back)
+    };
+    let paragraph = paragraph.scroll((offset.min(u16::MAX as usize) as u16, 0));
+    frame.render_widget(paragraph, area);
+}
+
+fn draw_suggestions(frame: &mut Frame, area: Rect, app: &App) {
+    let visible = area.height.saturating_sub(2) as usize;
+    let start = app.selected.saturating_sub(visible.saturating_sub(1));
+    let mut lines = Vec::new();
+    for (i, item) in app.suggestions.iter().enumerate().skip(start).take(visible) {
+        let selected = i == app.selected;
+        let prefix = if selected { "▶ " } else { "  " };
+        let name_style = if selected {
+            Style::new().fg(Color::Black).bg(Color::Cyan).bold()
+        } else {
+            Style::new().fg(Color::Cyan)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(prefix, Style::new().fg(Color::Cyan)),
+            Span::styled(format!("/{}", item.name), name_style),
+            Span::raw("  "),
+            Span::styled(item.description.clone(), Style::new().fg(Color::DarkGray)),
+        ]));
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(Color::DarkGray))
+        .title(" Commands — Tab complete · Enter run ");
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(if app.busy { Color::Yellow } else { Color::Cyan }))
+        .title(if app.busy { " Message (running…) " } else { " Message " });
+    let inner = block.inner(area);
+    let width = inner.width.max(1) as usize;
+    let start = if app.cursor >= width {
+        app.cursor - width + 1
+    } else {
+        0
+    };
+    let end = (start + width).min(app.input.len());
+    let visible: String = app.input[start..end].iter().collect();
+    frame.render_widget(Paragraph::new(visible).block(block), area);
+    if app.permissions.is_empty() && inner.width > 0 && inner.height > 0 {
+        let x = inner.x + app.cursor.saturating_sub(start) as u16;
+        let max_x = inner.x + inner.width - 1;
+        frame.set_cursor_position((x.min(max_x), inner.y));
+    }
+}
+
+fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
+    let busy = if app.busy { "[running] " } else { "" };
+    let line = Line::from(vec![
+        Span::styled(
+            format!(" {busy}{}  ", app.status),
+            Style::new().fg(if app.busy { Color::Yellow } else { Color::DarkGray }),
+        ),
+        Span::styled(
+            "Enter send · / commands · Tab complete · PgUp/PgDn scroll · Ctrl+C quit",
+            Style::new().fg(Color::DarkGray),
+        ),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn draw_permission(frame: &mut Frame, area: Rect, tool: &str, detail: &str) {
+    let width = area.width.saturating_sub(8).clamp(20, 76);
+    let height = 7.min(area.height);
+    let x = area.x + (area.width.saturating_sub(width)) / 2;
+    let y = area.y + (area.height.saturating_sub(height)) / 2;
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(Color::Yellow).bold())
+        .title(" Permission required ");
+    let text = vec![
+        Line::from(Span::styled(
+            format!("Allow tool: {tool}"),
+            Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(detail.to_string()),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled("[y] allow", Style::new().fg(Color::Green).bold()),
+            Span::raw("   "),
+            Span::styled("[n] deny", Style::new().fg(Color::Red).bold()),
+        ]),
+    ];
+    frame.render_widget(
+        Paragraph::new(text)
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        rect,
+    );
+}

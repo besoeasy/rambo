@@ -23,3 +23,5 @@ axum = { version = "0.8", features = ["json"] }
 futures-util.workspace = true
 chrono.workspace = true
 uuid.workspace = true
+ratatui = { version = "0.29", features = ["unstable-rendered-line-info"] }
+crossterm = { version = "0.28", features = ["event-stream"] }

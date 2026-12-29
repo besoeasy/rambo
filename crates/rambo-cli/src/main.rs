@@ -1,4 +1,5 @@
 mod serve;
+mod tui;
 
 use clap::{Parser, Subcommand};
 use rambo_agent::{Agent, AgentEvent, Tool};
@@ -132,7 +133,11 @@ async fn main() {
         Commands::Config { model, base_url, api_key, auto_approve } => cmd_config(model, base_url, api_key, auto_approve),
         Commands::Sessions { project } => cmd_sessions(project),
         Commands::Run { prompt, project, session, yes } => cmd_run(prompt, project, session, yes).await,
-        Commands::Chat { project, session, yes } => cmd_chat(project, session, yes).await,
+        Commands::Chat { project, session, yes } => {
+            if let Err(e) = tui::run(project, session, yes).await {
+                eprintln!("tui error: {e}");
+            }
+        }
         Commands::Serve { addr } => serve::serve(addr).await,
     }
 }
@@ -220,45 +225,3 @@ async fn cmd_run(prompt: String, project: Option<PathBuf>, session: Option<PathB
     }
 }
 
-async fn cmd_chat(project: Option<PathBuf>, session: Option<PathBuf>, yes: bool) {
-    let project = resolve_project(project);
-    let mut host = load_host(&project).await;
-    host.tools = wrap_tools(host.tools.clone(), &host, yes || host.settings.auto_approve);
-    let mut sess = open_or_create_session(&project, &host.paths, session);
-    eprintln!("Rambo chat — project {}", project.display());
-    eprintln!("Session: {}", sess.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(memory)".into()));
-    eprintln!("Commands: /exit /new /sessions /help");
-    let mut agent = make_agent(&host, &project);
-    agent.messages = sess.context_messages();
-    loop {
-        eprint!("\n> ");
-        let _ = io::stderr().flush();
-        let mut line = String::new();
-        if io::stdin().read_line(&mut line).is_err() { break; }
-        let input = line.trim();
-        if input.is_empty() { continue; }
-        match input {
-            "/exit" | "/quit" => break,
-            "/new" => {
-                let dir = session_dir(&host.paths.root, &project);
-                sess = Session::create(&dir, &project).unwrap_or_else(|_| Session::create_in_memory(project.to_string_lossy().into_owned()));
-                agent = make_agent(&host, &project);
-                agent.messages.clear();
-                eprintln!("[new session] {}", sess.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
-                continue;
-            }
-            "/sessions" => { cmd_sessions(Some(project.clone())); continue; }
-            "/help" => { eprintln!("/exit /new /sessions /help"); continue; }
-            _ => {}
-        }
-        let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
-        let printer = tokio::spawn(async move { while let Some(ev) = rx.recv().await { print_event(&ev); } });
-        let _ = sess.append_message(rambo_ai::Message::User { content: input.to_string() });
-        let _ = agent.run(input, &host.ctx, Some(&tx)).await;
-        drop(tx);
-        let _ = printer.await;
-        if let Some(rambo_ai::Message::Assistant { content, tool_calls }) = agent.messages.iter().rev().find(|m| matches!(m, rambo_ai::Message::Assistant { .. })).cloned() {
-            let _ = sess.append_message(rambo_ai::Message::Assistant { content, tool_calls });
-        }
-    }
-}
