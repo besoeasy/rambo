@@ -122,6 +122,7 @@ pub struct App {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub next_actions: Vec<String>,
+    pub next_open: bool,
     pub next_selected: Option<usize>,
     pub jobs_open: bool,
     pub jobs_selected: usize,
@@ -155,6 +156,7 @@ impl App {
             input_tokens: 0,
             output_tokens: 0,
             next_actions: Vec::new(),
+            next_open: false,
             next_selected: None,
             jobs_open: false,
             jobs_selected: 0,
@@ -167,6 +169,7 @@ impl App {
 
     pub fn clear_next_actions(&mut self) {
         self.next_actions.clear();
+        self.next_open = false;
         self.next_selected = None;
     }
 
@@ -185,11 +188,13 @@ impl App {
 
     pub fn focus_next_actions(&mut self) -> bool {
         if self.next_actions.is_empty() {
+            self.next_open = false;
             self.next_selected = None;
             return false;
         }
+        self.next_open = true;
         self.next_selected = Some(0);
-        self.status = "Next actions: ↑/↓ select · Enter run · Esc cancel".into();
+        self.status = "Next actions: ↑/↓ select · Enter run · Esc close".into();
         true
     }
 
@@ -277,6 +282,21 @@ impl App {
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('j') {
             self.toggle_jobs();
+            return AppAction::None;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('n') {
+            if self.connect.is_some()
+                || self.model_wizard.is_some()
+                || self.question.is_some()
+                || self.permissions.front().is_some()
+            {
+                return AppAction::None;
+            }
+            if self.busy {
+                self.push_system("Wait for the current turn before using next actions.".into());
+            } else if !self.focus_next_actions() {
+                self.push_system("No next actions available.".into());
+            }
             return AppAction::None;
         }
         if self.connect.is_some() {
@@ -629,6 +649,7 @@ impl App {
     fn handle_next_key(&mut self, key: KeyEvent) -> AppAction {
         match key.code {
             KeyCode::Esc => {
+                self.next_open = false;
                 self.next_selected = None;
                 self.status = "Ready".into();
                 AppAction::None
@@ -657,6 +678,7 @@ impl App {
                     self.next_selected = None;
                     return AppAction::None;
                 };
+                self.next_open = false;
                 self.next_selected = None;
                 self.next_actions.clear();
                 self.status = "Ready".into();

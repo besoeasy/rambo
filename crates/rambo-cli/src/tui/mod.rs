@@ -783,6 +783,8 @@ fn finalize_assistant_message(app: &mut App, final_text: String) {
     let (body, actions) = next_actions::extract_next_actions(&source);
     if !actions.is_empty() {
         app.next_actions = actions;
+        app.next_open = false;
+        app.next_selected = None;
         if let Some(i) = idx {
             if app.entries[i].text == source {
                 app.entries[i].text = body;
