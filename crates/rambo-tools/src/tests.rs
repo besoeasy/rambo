@@ -112,3 +112,76 @@ async fn git_commit_branch_and_worktree_tools() {
     assert!(!r.is_error, "{}", r.content);
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[tokio::test]
+async fn terminal_sessions_are_persistent_and_interactive() {
+    let dir = std::env::temp_dir().join(format!("rambo-term-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let ctx = ToolContext::new(&dir);
+    let tools = crate::default_tools();
+    let term = tools.iter().find(|t| t.def().name == "terminal").unwrap();
+
+    // Interactive stdin/stdout in one session.
+    let start = term
+        .execute(&json!({"action": "start", "command": "read line; echo GOT:$line; sleep 0.1; echo BYE"}), &ctx)
+        .await;
+    assert!(!start.is_error, "{}", start.content);
+    let sid = start
+        .content
+        .lines()
+        .find_map(|l| l.strip_prefix("session_id: "))
+        .unwrap()
+        .to_string();
+    let r = term
+        .execute(&json!({"action": "send", "session_id": sid, "input": "hello"}), &ctx)
+        .await;
+    assert!(!r.is_error, "{}", r.content);
+    let wait = term
+        .execute(&json!({"action": "wait", "session_id": sid, "timeout": 5}), &ctx)
+        .await;
+    assert!(!wait.is_error, "{}", wait.content);
+    assert!(wait.content.contains("GOT:hello"), "{}", wait.content);
+    assert!(wait.content.contains("BYE"), "{}", wait.content);
+    assert!(wait.content.contains("exit_code: 0"), "{}", wait.content);
+
+    // Cursor polling returns only new output.
+    let p = term
+        .execute(&json!({"action": "start", "command": "echo first; sleep 0.8; echo second"}), &ctx)
+        .await;
+    let sid2 = p.content.lines().find_map(|l| l.strip_prefix("session_id: ")).unwrap().to_string();
+    let mut cursor: u64 = 0;
+    let mut first_chunk = String::new();
+    for _ in 0..20 {
+        let poll = term
+            .execute(&json!({"action": "poll", "session_id": sid2, "cursor": cursor, "wait_ms": 200}), &ctx)
+            .await;
+        first_chunk = poll.content.clone();
+        if let Some(c) = poll.content.lines().find_map(|l| l.strip_prefix("cursor: ")) {
+            cursor = c.parse().unwrap_or(0);
+        }
+        if first_chunk.contains("first") {
+            break;
+        }
+    }
+    assert!(first_chunk.contains("first"), "{}", first_chunk);
+    let wait2 = term
+        .execute(&json!({"action": "wait", "session_id": sid2, "timeout": 5, "cursor": cursor}), &ctx)
+        .await;
+    let out2 = wait2.content.split_once("output:\n").map(|(_, o)| o).unwrap_or("");
+    assert!(out2.contains("second"), "{}", wait2.content);
+    assert!(!out2.contains("first"), "{}", wait2.content);
+
+    // list + kill
+    let list = term.execute(&json!({"action": "list"}), &ctx).await;
+    assert!(list.content.contains(&sid));
+    let kill = term
+        .execute(&json!({"action": "start", "command": "sleep 10"}), &ctx)
+        .await;
+    let sid3 = kill.content.lines().find_map(|l| l.strip_prefix("session_id: ")).unwrap().to_string();
+    let k = term
+        .execute(&json!({"action": "kill", "session_id": sid3}), &ctx)
+        .await;
+    assert!(!k.is_error);
+    fs::remove_dir_all(&dir).unwrap();
+}

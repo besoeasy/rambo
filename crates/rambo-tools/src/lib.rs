@@ -14,6 +14,7 @@ pub mod git;
 pub mod lsp_tool;
 pub mod repo_map;
 pub mod system;
+pub mod terminal;
 pub mod todo;
 pub mod util;
 pub mod web;
@@ -25,6 +26,7 @@ pub fn coding_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(fs_tools::EditTool),
         Arc::new(patch::PatchTool),
         Arc::new(bash::BashTool),
+        Arc::new(terminal::TerminalTool::new()),
         Arc::new(fs_tools::GrepTool),
         Arc::new(fs_tools::GlobTool),
         Arc::new(fs_tools::LsTool),

@@ -66,6 +66,16 @@ pub fn classify_tool(tool: &str, args: &Value) -> (String, String) {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match tool {
         "bash" => ("shell".into(), s("command")),
+        "terminal" => {
+            let action = s("action");
+            if matches!(action.as_str(), "start" | "send" | "kill") {
+                let cmd = s("command");
+                let resource = if cmd.is_empty() { s("input") } else { cmd };
+                ("shell".into(), resource)
+            } else {
+                ("read".into(), args.to_string())
+            }
+        }
         "write" | "edit" | "lsp_rename_symbol" => ("edit".into(), s("path")),
         "patch" => {
             let p = s("path");

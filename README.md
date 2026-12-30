@@ -57,5 +57,5 @@ timeout_secs = 180
 ## Notes
 
 - Config/state: `~/.rambo/` (or `RAMBO_HOME`). Providers are configured with `/connect` in the TUI (API URL, API key, priority 1-1000). `/model` selects optional Smart, Balanced, and Small models (catalogue or custom, with context size and features); the harness routes simple tasks to Small and complex tasks to Smart. Provider env vars are not read.
-- Tools include read/write/edit/patch/bash/grep/glob/ls, git commit/branch/worktree/PR, LSP rename/code-actions/call-hierarchy/workspace diagnostics, Code Mode `execute` JavaScript, system/web/todo.
+- Tools include read/write/edit/patch, persistent PTY `terminal` sessions, bash/grep/glob/ls, git commit/branch/worktree/PR, LSP rename/code-actions/call-hierarchy/workspace diagnostics, Code Mode `execute` JavaScript, system/web/todo.
 - Destructive commands may require permission; `--yes` auto-approves prompts.
