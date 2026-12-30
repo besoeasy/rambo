@@ -11,7 +11,7 @@ Linux AI agent (CLI + local API). Uses OpenAI-compatible providers, tool-calling
 
 ## CLI
 
-Run `rambo` in a project directory to open the interactive chat TUI for that directory by default. The TUI streams tool calls, supports transcript scrolling, inline permission prompts, `/` slash-command autocomplete (built-ins plus `~/.rambo/prompts/*.md`), `@file` attachment autocomplete (`@path` or `@path#10-40`), `!` shell mode, `/btw` side questions, BUILD/PLAN modes (`/build`, `/plan`, or Shift+Tab), steering with Enter, queued follow-ups with Alt+Enter, native text selection/copy, bracketed paste, and Ctrl+X to quit.
+Run `rambo` in a project directory to open the interactive chat TUI for that directory by default. The TUI streams tool calls, supports transcript scrolling, inline permission prompts, `/` slash-command autocomplete (built-ins plus `~/.rambo/prompts/*.md`), `@file` attachment autocomplete (`@path` or `@path#10-40`), `!` shell mode, `/btw` side questions, `/sessions` picker and `/resume [n|id|title]` session resume, `/undo` and `/redo` file-turn snapshots, BUILD/PLAN modes (`/build`, `/plan`, or Shift+Tab), steering with Enter, queued follow-ups with Alt+Enter, native text selection/copy, bracketed paste, and Ctrl+X to quit.
 
 ```bash
 ./target/release/rambo                               # chat in current directory (use /connect, then /model)
@@ -57,5 +57,6 @@ timeout_secs = 180
 ## Notes
 
 - Config/state: `~/.rambo/` (or `RAMBO_HOME`). Providers are configured with `/connect` in the TUI (API URL, API key, priority 1-1000). `/model` selects optional Smart, Balanced, and Small models (catalogue or custom, with context size and features); the harness routes simple tasks to Small and complex tasks to Smart. Provider env vars are not read.
+- Each agent turn snapshots the project under `~/.rambo/snapshots/<project-key>/` before editing. `/undo` restores the previous turn's files (repeatable) and `/redo` reapplies them; a new turn clears the redo stack. Sessions live under `~/.rambo/sessions/<project-key>/` and the TUI loads the newest one on startup unless you pick another with `/sessions` or `/resume`.
 - Tools include read/write/edit/patch, persistent PTY `terminal` sessions, bash/grep/glob/ls, git commit/branch/worktree/PR, LSP rename/code-actions/call-hierarchy/workspace diagnostics, Code Mode `execute` JavaScript, structured `question` dialogs, system/web/todo.
 - Destructive commands may require permission; `--yes` auto-approves prompts.

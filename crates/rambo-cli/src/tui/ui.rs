@@ -1,7 +1,9 @@
 //! Rendering: header, transcript, command popup, composer, footer and
 //! inline permission modal.
 
-use crate::tui::app::{AgentMode, App, ConnectStep, Entry, EntryKind, QuestionState, SideQuestion};
+use crate::tui::app::{
+    AgentMode, App, ConnectStep, Entry, EntryKind, QuestionState, SessionPicker, SideQuestion,
+};
 use crate::tui::model_wizard::ModelStep;
 use ratatui::Frame;
 use ratatui::prelude::Stylize;
@@ -65,6 +67,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     draw_composer(frame, chunks[5], app);
     draw_footer(frame, chunks[6], app);
+    if let Some(picker) = &app.session_picker {
+        draw_session_picker(frame, area, app, picker);
+    }
     if let Some(side) = &app.side {
         draw_side(frame, area, side);
     }
@@ -441,6 +446,56 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
         Span::styled(hints, Style::new().fg(Color::DarkGray)),
     ]);
     frame.render_widget(Paragraph::new(line), area);
+}
+
+fn draw_session_picker(frame: &mut Frame, area: Rect, app: &App, picker: &SessionPicker) {
+    let width = area.width.saturating_sub(8).clamp(44, 96).min(area.width);
+    let height = (picker.items.len() as u16 + 2).clamp(5, 16).min(area.height);
+    let x = area.x + (area.width.saturating_sub(width)) / 2;
+    let y = area.y + (area.height.saturating_sub(height)) / 2;
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let visible = height.saturating_sub(2) as usize;
+    let start = if picker.selected >= visible {
+        picker.selected + 1 - visible
+    } else {
+        0
+    };
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for (i, item) in picker
+        .items
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+    {
+        let selected = i == picker.selected;
+        let current = app.session_file.as_deref() == Some(item.path.as_path());
+        let prefix = if selected { "▶ " } else { "  " };
+        let style = if selected {
+            Style::new().fg(Color::Black).bg(Color::Cyan).bold()
+        } else {
+            Style::new().fg(Color::White)
+        };
+        let mut spans = vec![
+            Span::styled(prefix, Style::new().fg(Color::Cyan)),
+            Span::styled(format!("{}. ", i + 1), style),
+            Span::styled(item.title.clone(), style),
+            Span::styled(format!("  {}", item.short_id()), Style::new().fg(Color::DarkGray)),
+        ];
+        if current {
+            spans.push(Span::styled(
+                "  (current)",
+                Style::new().fg(Color::Green),
+            ));
+        }
+        lines.push(Line::from(spans));
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(Color::Cyan).bold())
+        .title(" Sessions — ↑/↓ select · Enter resume · Esc close ");
+    frame.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
 fn draw_side(frame: &mut Frame, area: Rect, side: &SideQuestion) {

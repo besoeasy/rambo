@@ -4,6 +4,7 @@ use crate::tui::attachments;
 use crate::tui::btw::SideEvent;
 use crate::tui::commands::{self, CommandItem};
 use crate::tui::model_wizard::{ModelSaveInfo, ModelWizard};
+use crate::tui::sessions::SessionChoice;
 use rambo_agent::{QuestionAnswer, QuestionRequest};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::VecDeque;
@@ -100,6 +101,11 @@ pub struct SideQuestion {
     pub scroll: usize,
 }
 
+pub struct SessionPicker {
+    pub items: Vec<SessionChoice>,
+    pub selected: usize,
+}
+
 pub enum AppAction {
     None,
     Submit(String),
@@ -110,6 +116,7 @@ pub enum AppAction {
     RefreshJobs,
     KillJob,
     Shell(String),
+    ResumeSession(PathBuf),
     Quit,
 }
 
@@ -118,6 +125,8 @@ pub struct App {
     pub project_dir: PathBuf,
     pub model: String,
     pub session: String,
+    pub session_file: Option<PathBuf>,
+    pub session_picker: Option<SessionPicker>,
     pub commands: Vec<CommandItem>,
     pub entries: Vec<Entry>,
     pub input: Vec<char>,
@@ -164,6 +173,8 @@ impl App {
             project_dir,
             model,
             session,
+            session_file: None,
+            session_picker: None,
             commands,
             entries: Vec::new(),
             input: Vec::new(),
@@ -239,6 +250,30 @@ impl App {
     pub fn add_usage(&mut self, input_tokens: u64, output_tokens: u64) {
         self.input_tokens = self.input_tokens.saturating_add(input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(output_tokens);
+    }
+
+    pub fn prepare_session_switch(&mut self) {
+        self.clear_next_actions();
+        self.input.clear();
+        self.cursor = 0;
+        self.clear_suggestions();
+        self.shell_mode = false;
+        self.side = None;
+        self.jobs_open = false;
+        self.session_picker = None;
+        self.scroll_back = 0;
+        self.auto_scroll = true;
+        self.status = "Ready".into();
+    }
+
+    pub fn open_session_picker(&mut self, items: Vec<SessionChoice>) {
+        if items.is_empty() {
+            return;
+        }
+        self.clear_next_actions();
+        self.jobs_open = false;
+        self.session_picker = Some(SessionPicker { items, selected: 0 });
+        self.status = "Sessions: ↑/↓ select · Enter resume · Esc close".into();
     }
 
     pub fn start_connect(&mut self, base_url: String, api_key: String, priority: String) {
@@ -412,6 +447,8 @@ impl App {
                 || self.model_wizard.is_some()
                 || self.question.is_some()
                 || self.permissions.front().is_some()
+                || self.session_picker.is_some()
+                || self.side.is_some()
             {
                 return AppAction::None;
             }
@@ -436,6 +473,9 @@ impl App {
         }
         if self.side.is_some() {
             return self.handle_side_key(key);
+        }
+        if self.session_picker.is_some() {
+            return self.handle_session_picker_key(key);
         }
         if self.jobs_open {
             return self.handle_jobs_key(key);
@@ -769,6 +809,72 @@ impl App {
         }
     }
 
+    fn handle_session_picker_key(&mut self, key: KeyEvent) -> AppAction {
+        let Some(picker) = self.session_picker.as_mut() else {
+            return AppAction::None;
+        };
+        let len = picker.items.len();
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.session_picker = None;
+                self.status = "Ready".into();
+                AppAction::None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if len > 0 {
+                    picker.selected = if picker.selected == 0 {
+                        len - 1
+                    } else {
+                        picker.selected - 1
+                    };
+                }
+                AppAction::None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if len > 0 {
+                    picker.selected = (picker.selected + 1) % len;
+                }
+                AppAction::None
+            }
+            KeyCode::Home => {
+                picker.selected = 0;
+                AppAction::None
+            }
+            KeyCode::End => {
+                if len > 0 {
+                    picker.selected = len - 1;
+                }
+                AppAction::None
+            }
+            KeyCode::PageUp => {
+                picker.selected = picker.selected.saturating_sub(6);
+                AppAction::None
+            }
+            KeyCode::PageDown => {
+                if len > 0 {
+                    picker.selected = (picker.selected + 6).min(len - 1);
+                }
+                AppAction::None
+            }
+            KeyCode::Char(c @ '1'..='9') => {
+                let idx = (c as u8 - b'1') as usize;
+                if idx < len {
+                    picker.selected = idx;
+                }
+                AppAction::None
+            }
+            KeyCode::Enter => {
+                let Some(item) = picker.items.get(picker.selected).cloned() else {
+                    return AppAction::None;
+                };
+                self.session_picker = None;
+                self.status = "Resuming session…".into();
+                AppAction::ResumeSession(item.path)
+            }
+            _ => AppAction::None,
+        }
+    }
+
     fn handle_jobs_key(&mut self, key: KeyEvent) -> AppAction {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
@@ -1069,7 +1175,7 @@ impl App {
     }
 
     pub fn handle_paste(&mut self, text: &str) {
-        if self.side.is_some() {
+        if self.side.is_some() || self.session_picker.is_some() {
             return;
         }
         let cleaned = text.replace(['\r', '\n'], " ");

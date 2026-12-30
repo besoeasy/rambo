@@ -10,7 +10,7 @@
 //! `mark_file` (async, for agent tools) polls up to 30 s for the lock;
 //! `try_mark_file` (sync, for GUI save / snapshot restore) fails fast.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,11 +22,39 @@ pub const MIN_HOLD: Duration = Duration::from_secs(5);
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 const STALE_AGE: Duration = Duration::from_secs(120);
 
-static HELD: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+#[derive(Clone)]
+struct HeldMark {
+    token: String,
+    lock_file: Option<PathBuf>,
+}
+
+static HELD: OnceLock<Mutex<HashMap<PathBuf, HeldMark>>> = OnceLock::new();
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 
-fn registry() -> &'static Mutex<HashSet<PathBuf>> {
-    HELD.get_or_init(|| Mutex::new(HashSet::new()))
+fn registry() -> &'static Mutex<HashMap<PathBuf, HeldMark>> {
+    HELD.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remove_registry_if_token(target: &Path, token: &str) {
+    if let Ok(mut held) = registry().lock() {
+        if held.get(target).map(|h| h.token == token).unwrap_or(false) {
+            held.remove(target);
+        }
+    }
+}
+
+/// Drop any mark owned by this process for `target` immediately. Deferred
+/// release threads will not clobber a newer mark thanks to token checks.
+fn force_release_own_mark(target: &Path) -> bool {
+    let entry = registry().lock().ok().and_then(|mut held| held.remove(target));
+    if let Some(h) = entry {
+        if let Some(lock_file) = h.lock_file {
+            remove_lock_file(&lock_file, &h.token);
+        }
+        true
+    } else {
+        false
+    }
 }
 
 fn epoch_millis() -> u128 {
@@ -123,19 +151,31 @@ pub struct FileMark {
     lock_file: PathBuf,
     token: String,
     started: Instant,
+    released: bool,
 }
 
 impl FileMark {
     fn remove_files(&self) {
         remove_lock_file(&self.lock_file, &self.token);
-        if let Ok(mut held) = registry().lock() {
-            held.remove(&self.target);
+        remove_registry_if_token(&self.target, &self.token);
+    }
+
+    /// Release immediately without waiting for the minimum hold. Used by
+    /// synchronous snapshot restores so repeated undo/redo steps can touch
+    /// the same file right away.
+    pub fn release_now(mut self) {
+        if !self.released {
+            self.remove_files();
+            self.released = true;
         }
     }
 }
 
 impl Drop for FileMark {
     fn drop(&mut self) {
+        if self.released {
+            return;
+        }
         let elapsed = self.started.elapsed();
         if elapsed >= MIN_HOLD {
             self.remove_files();
@@ -147,9 +187,7 @@ impl Drop for FileMark {
             std::thread::spawn(move || {
                 std::thread::sleep(remaining);
                 remove_lock_file(&lock_file, &token);
-                if let Ok(mut held) = registry().lock() {
-                    held.remove(&target);
-                }
+                remove_registry_if_token(&target, &token);
             });
         }
     }
@@ -160,27 +198,37 @@ enum AcquireError {
     Fatal(String),
 }
 
+fn fail_acquire(target: &Path, token: &str, e: AcquireError) -> AcquireError {
+    remove_registry_if_token(target, token);
+    e
+}
+
 fn try_acquire(home: &Path, target: &Path) -> Result<FileMark, AcquireError> {
+    let token = make_token();
     {
         let mut held = registry().lock().unwrap();
-        if !held.insert(target.to_path_buf()) {
+        if held.contains_key(target) {
             return Err(AcquireError::Contended(format!(
                 "{} is already being edited by this Rambo instance",
                 target.display()
             )));
         }
+        held.insert(
+            target.to_path_buf(),
+            HeldMark {
+                token: token.clone(),
+                lock_file: None,
+            },
+        );
     }
-    let fail = |e: AcquireError| {
-        if let Ok(mut held) = registry().lock() {
-            held.remove(target);
-        }
-        e
-    };
     let locks_dir = home.join("locks");
     if let Err(e) = fs::create_dir_all(&locks_dir) {
-        return Err(fail(AcquireError::Fatal(format!("create lock dir: {e}"))));
+        return Err(fail_acquire(
+            target,
+            &token,
+            AcquireError::Fatal(format!("create lock dir: {e}")),
+        ));
     }
-    let token = make_token();
     for slot in 0..100u32 {
         let lock_file = lock_path_for(home, target, slot);
         match OpenOptions::new().write(true).create_new(true).open(&lock_file) {
@@ -193,13 +241,23 @@ fn try_acquire(home: &Path, target: &Path) -> Result<FileMark, AcquireError> {
                     epoch_millis()
                 );
                 if let Err(e) = f.write_all(body.as_bytes()) {
-                    return Err(fail(AcquireError::Fatal(format!("write lock file: {e}"))));
+                    return Err(fail_acquire(
+                        target,
+                        &token,
+                        AcquireError::Fatal(format!("write lock file: {e}")),
+                    ));
+                }
+                if let Ok(mut held) = registry().lock() {
+                    if let Some(entry) = held.get_mut(target) {
+                        entry.lock_file = Some(lock_file.clone());
+                    }
                 }
                 return Ok(FileMark {
                     target: target.to_path_buf(),
                     lock_file,
                     token,
                     started: Instant::now(),
+                    released: false,
                 });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -208,12 +266,14 @@ fn try_acquire(home: &Path, target: &Path) -> Result<FileMark, AcquireError> {
                     continue;
                 };
                 let Some(info) = parse_lock(&content) else {
-                    // Unparseable (partially written?): treat as contended
-                    // for this slot and move on after a brief check below.
-                    return Err(fail(AcquireError::Contended(format!(
-                        "{} is marked (lock unreadable)",
-                        target.display()
-                    ))));
+                    return Err(fail_acquire(
+                        target,
+                        &token,
+                        AcquireError::Contended(format!(
+                            "{} is marked (lock unreadable)",
+                            target.display()
+                        )),
+                    ));
                 };
                 let existing_path = content.lines().nth(2).unwrap_or("").trim().to_string();
                 if existing_path != target.display().to_string() {
@@ -224,21 +284,33 @@ fn try_acquire(home: &Path, target: &Path) -> Result<FileMark, AcquireError> {
                     let _ = fs::remove_file(&lock_file);
                     continue; // retry same slot now that it is gone
                 }
-                return Err(fail(AcquireError::Contended(format!(
-                    "{} is marked by Rambo instance pid {} — try again in a few seconds",
-                    target.display(),
-                    info.pid
-                ))));
+                return Err(fail_acquire(
+                    target,
+                    &token,
+                    AcquireError::Contended(format!(
+                        "{} is marked by Rambo instance pid {} — try again in a few seconds",
+                        target.display(),
+                        info.pid
+                    )),
+                ));
             }
             Err(e) => {
-                return Err(fail(AcquireError::Fatal(format!("lock file: {e}"))));
+                return Err(fail_acquire(
+                    target,
+                    &token,
+                    AcquireError::Fatal(format!("lock file: {e}")),
+                ));
             }
         }
     }
-    Err(fail(AcquireError::Contended(format!(
-        "{} is marked by another Rambo instance",
-        target.display()
-    ))))
+    Err(fail_acquire(
+        target,
+        &token,
+        AcquireError::Contended(format!(
+            "{} is marked by another Rambo instance",
+            target.display()
+        )),
+    ))
 }
 
 /// Wait (up to 30 s) for the mark on `file`, then hold it ≥5 s from now.
@@ -268,6 +340,15 @@ pub fn try_mark_file(home: &Path, file: &Path) -> Result<FileMark, String> {
         Ok(mark) => Ok(mark),
         Err(AcquireError::Contended(m)) | Err(AcquireError::Fatal(m)) => Err(m),
     }
+}
+
+/// Mark a file for synchronous snapshot restore. Any deferred own-process
+/// mark is released first so `/undo` right after an agent edit works; a
+/// live mark from another Rambo instance is still respected.
+pub fn try_mark_file_for_restore(home: &Path, file: &Path) -> Option<FileMark> {
+    let target = canonical_target(file);
+    force_release_own_mark(&target);
+    try_mark_file(home, file).ok()
 }
 
 #[cfg(test)]

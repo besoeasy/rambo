@@ -17,10 +17,13 @@ pub fn build_commands(prompts: &[PromptCommand]) -> Vec<CommandItem> {
         cmd("next", "Show or run a suggested next action (Ctrl+N)"),
         cmd("btw", "Ask a side question about this conversation"),
         cmd("side", "Alias for /btw"),
+        cmd("undo", "Restore project files from before the last turn"),
+        cmd("redo", "Reapply project files undone by /undo"),
         cmd("build", "Switch to BUILD mode"),
         cmd("plan", "Switch to PLAN mode (read-only)"),
         cmd("new", "Start a new session"),
-        cmd("sessions", "List sessions for this project"),
+        cmd("sessions", "Pick a saved session to resume"),
+        cmd("resume", "Resume a session by number, id, or title"),
         cmd("jobs", "Show terminal sessions / jobs"),
         cmd("clear", "Clear the transcript"),
         cmd("exit", "Exit Rambo"),
@@ -56,8 +59,8 @@ fn cmd(name: &str, description: &str) -> CommandItem {
 fn is_builtin(name: &str) -> bool {
     matches!(
         name,
-        "help" | "connect" | "model" | "next" | "btw" | "side" | "build" | "plan" | "new"
-            | "sessions" | "jobs" | "clear" | "exit" | "quit"
+        "help" | "connect" | "model" | "next" | "btw" | "side" | "undo" | "redo" | "build"
+            | "plan" | "new" | "sessions" | "resume" | "jobs" | "clear" | "exit" | "quit"
     )
 }
 

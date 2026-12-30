@@ -7,6 +7,7 @@ mod btw;
 mod commands;
 mod model_wizard;
 mod next_actions;
+mod sessions;
 mod shell;
 mod ui;
 
@@ -23,7 +24,8 @@ use rambo_ai::Message;
 use rambo_host::Host;
 use rambo_host::config::{ModelRole, ProviderConfig, RoleModel};
 use rambo_host::permissions::{Decision, PermissionRule, classify_tool, decide};
-use rambo_session::{Session, list_sessions, session_dir, title_of};
+use rambo_host::snapshots::SnapshotStore;
+use rambo_session::{Session, session_dir, title_of};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::collections::HashMap;
@@ -160,6 +162,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
         session_label(&session),
         catalog,
     );
+    app.session_file = session.path.clone();
     let (tokens_in, tokens_out) = session.usage_totals();
     app.set_usage(tokens_in, tokens_out);
     if !has_provider {
@@ -179,6 +182,25 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     let (side_tx, mut side_rx) = mpsc::unbounded_channel::<btw::SideEvent>();
 
     let mut agent = Some(make_tui_agent(&host, &project, yes, ask_tx.clone(), app.mode));
+    let existing_messages = session.context_messages();
+    if !existing_messages.is_empty() {
+        app.clear_transcript();
+        let title = session
+            .path
+            .as_deref()
+            .map(title_of)
+            .unwrap_or_else(|| "New session".into());
+        app.push_system(format!(
+            "Resumed session {} — {} ({} messages)",
+            app.session,
+            title,
+            existing_messages.len()
+        ));
+        load_transcript(&mut app, &session);
+        if let Some(a) = agent.as_mut() {
+            a.messages = existing_messages;
+        }
+    }
     let mut active_turn: Option<ActiveTurn> = None;
     let mut seen_jobs: HashMap<String, bool> = HashMap::new();
     refresh_jobs(&mut app, &host);
@@ -285,6 +307,22 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                     let res = shell::run(dir, cmd).await;
                                     let _ = tx.send(res);
                                 });
+                            }
+                            AppAction::ResumeSession(path) => {
+                                if app.busy {
+                                    app.push_system("Wait for the current turn before resuming a session.".into());
+                                } else if let Err(e) = resume_session(
+                                    &path,
+                                    &mut app,
+                                    &mut agent,
+                                    &mut session,
+                                    &host,
+                                    &project,
+                                    &ask_tx,
+                                    yes,
+                                ) {
+                                    app.push_error(e);
+                                }
                             }
                             AppAction::None | AppAction::Quit => {}
                         }
@@ -501,6 +539,14 @@ async fn handle_submit(
                 );
                 return;
             }
+            "undo" => {
+                snapshot_step(app, host, project, true);
+                return;
+            }
+            "redo" => {
+                snapshot_step(app, host, project, false);
+                return;
+            }
             "new" => {
                 if app.busy {
                     app.push_system("Wait for the current turn before starting a new session.".into());
@@ -512,20 +558,48 @@ async fn handle_submit(
                 });
                 *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone(), app.mode));
                 app.session = session_label(session);
+                app.session_file = session.path.clone();
                 app.set_usage(0, 0);
-                app.clear_next_actions();
+                app.prepare_session_switch();
                 app.clear_transcript();
                 app.push_system(format!("New session: {}", app.session));
                 return;
             }
             "sessions" => {
-                let list = list_sessions(&host.paths.root, project);
-                if list.is_empty() {
+                let items = sessions::choices(&host.paths.root, project);
+                if items.is_empty() {
                     app.push_system(format!("No sessions for {}", project.display()));
                 } else {
-                    for p in list.into_iter().take(20) {
-                        app.push_system(format!("{}  {}", p.display(), title_of(&p)));
-                    }
+                    app.open_session_picker(items);
+                }
+                return;
+            }
+            "resume" => {
+                if app.busy {
+                    app.push_system("Wait for the current turn before resuming a session.".into());
+                    return;
+                }
+                let items = sessions::choices(&host.paths.root, project);
+                if items.is_empty() {
+                    app.push_system(format!("No sessions for {}", project.display()));
+                    return;
+                }
+                let query = args.trim();
+                if query.is_empty() {
+                    app.open_session_picker(items);
+                    return;
+                }
+                let Some(choice) = sessions::find_choice(&items, query) else {
+                    app.push_error(format!(
+                        "No session matches '{query}'. Run /sessions to pick one."
+                    ));
+                    return;
+                };
+                let path = choice.path.clone();
+                if let Err(e) = resume_session(
+                    &path, app, agent, session, host, project, ask_tx, yes,
+                ) {
+                    app.push_error(e);
                 }
                 return;
             }
@@ -771,6 +845,110 @@ fn switch_mode(
     true
 }
 
+fn snapshot_step(app: &mut App, host: &Host, project: &Path, undo: bool) {
+    if app.busy {
+        app.push_system(format!(
+            "Wait for the current turn before {}.",
+            if undo { "undoing" } else { "redoing" }
+        ));
+        return;
+    }
+    let store = SnapshotStore::new(&host.paths.root, project);
+    let result = if undo { store.undo_last() } else { store.redo_last() };
+    match result {
+        Ok(id) => {
+            app.clear_next_actions();
+            app.status = "Ready".into();
+            if undo {
+                app.push_system(format!(
+                    "Undid snapshot {id}. Files restored; use /redo to reapply."
+                ));
+            } else {
+                app.push_system(format!(
+                    "Redid snapshot {id}. Files reapplied; use /undo to revert."
+                ));
+            }
+        }
+        Err(e) => {
+            let what = if undo { "Undo" } else { "Redo" };
+            app.push_error(format!("{what} failed: {e}"));
+        }
+    }
+}
+
+fn display_attached_prompt(content: &str) -> String {
+    if let Some((before, _)) = content.split_once("\n\n<attached_files>") {
+        let trimmed = before.trim_end();
+        if trimmed.is_empty() {
+            "[attached files]".into()
+        } else {
+            format!("{trimmed} [attached files]")
+        }
+    } else {
+        content.to_string()
+    }
+}
+
+fn load_transcript(app: &mut App, session: &Session) {
+    for message in session.context_messages() {
+        match message {
+            Message::User { content } => {
+                if content.starts_with("Shell command:") {
+                    app.push_system(content);
+                } else if content.starts_with("[Compacted earlier conversation]") {
+                    app.push_system("Earlier conversation was compacted.".into());
+                } else {
+                    app.push_user(display_attached_prompt(&content));
+                }
+            }
+            Message::Assistant { content, .. } => {
+                if !content.trim().is_empty() {
+                    app.push_assistant(content);
+                }
+            }
+            Message::Tool { .. } => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resume_session(
+    path: &Path,
+    app: &mut App,
+    agent: &mut Option<Agent>,
+    session: &mut Session,
+    host: &Host,
+    project: &Path,
+    ask_tx: &mpsc::UnboundedSender<PermissionPrompt>,
+    yes: bool,
+) -> Result<(), String> {
+    if app.busy {
+        return Err("Wait for the current turn before resuming a session.".into());
+    }
+    let loaded = Session::open(path).map_err(|e| format!("Could not open session: {e}"))?;
+    let messages = loaded.context_messages();
+    let mut next_agent = make_tui_agent(host, project, yes, ask_tx.clone(), app.mode);
+    next_agent.messages = messages.clone();
+    let label = session_label(&loaded);
+    let title = title_of(path);
+    let (tokens_in, tokens_out) = loaded.usage_totals();
+    *session = loaded;
+    *agent = Some(next_agent);
+    app.prepare_session_switch();
+    app.session = label;
+    app.session_file = session.path.clone();
+    app.set_usage(tokens_in, tokens_out);
+    app.clear_transcript();
+    app.push_system(format!(
+        "Resumed session {} — {} ({} messages)",
+        app.session,
+        title,
+        messages.len()
+    ));
+    load_transcript(app, session);
+    Ok(())
+}
+
 fn start_turn(
     app: &mut App,
     agent: &mut Option<Agent>,
@@ -788,6 +966,11 @@ fn start_turn(
     }
     if !host.settings.has_model() {
         app.push_system("No model selected. Run /model to choose one.".into());
+        return;
+    }
+    let snapshots = SnapshotStore::new(&host.paths.root, &host.ctx.cwd);
+    if let Err(e) = snapshots.snapshot("turn") {
+        app.push_error(format!("Could not snapshot project before turn: {e}"));
         return;
     }
     let Some(mut a) = agent.take() else {
