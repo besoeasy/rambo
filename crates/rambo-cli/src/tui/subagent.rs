@@ -82,13 +82,11 @@ fn set_entry(app: &mut App, call_id: Option<&str>, title: String, detail: String
         return;
     }
     let Some(id) = call_id else { return };
-    app.entries.push(Entry {
-        kind: EntryKind::Tool,
-        text: title,
-        tool_id: Some(id.to_string()),
-        status: Some("running".into()),
-        detail: Some(detail),
-    });
+    let mut entry = Entry::new(EntryKind::Tool, title);
+    entry.tool_id = Some(id.to_string());
+    entry.status = Some("running".into());
+    entry.detail = Some(detail);
+    app.entries.push(entry);
 }
 
 fn set_detail(app: &mut App, call_id: Option<&str>, detail: String) {
@@ -97,13 +95,11 @@ fn set_detail(app: &mut App, call_id: Option<&str>, detail: String) {
         return;
     }
     let Some(id) = call_id else { return };
-    app.entries.push(Entry {
-        kind: EntryKind::Tool,
-        text: "task".into(),
-        tool_id: Some(id.to_string()),
-        status: Some("running".into()),
-        detail: Some(detail),
-    });
+    let mut entry = Entry::new(EntryKind::Tool, "task");
+    entry.tool_id = Some(id.to_string());
+    entry.status = Some("running".into());
+    entry.detail = Some(detail);
+    app.entries.push(entry);
 }
 
 fn clean(raw: &str) -> String {
@@ -186,7 +182,13 @@ mod tests {
         app.push_tool_end("call-1", "task", false);
         let entry = app.entries.last().unwrap();
         assert_eq!(entry.status.as_deref(), Some("ok"));
-        assert!(entry.detail.as_deref().unwrap().contains("parser entry point"));
+        assert!(
+            entry
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("parser entry point")
+        );
     }
 
     #[test]

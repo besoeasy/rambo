@@ -1,12 +1,12 @@
 //! Command/file popups, model picker, next-action cards and jobs panel.
 
 use crate::tui::app::App;
-use crate::tui::ui::theme::{clip, fill_row, width, Theme};
+use crate::tui::ui::theme::{Theme, clip, fill_row, width};
+use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
-use ratatui::Frame;
 
 pub fn draw_suggestions(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     let visible = area.height.saturating_sub(2) as usize;
@@ -19,13 +19,18 @@ pub fn draw_suggestions(frame: &mut Frame, area: Rect, app: &App, theme: &Theme)
     let mut lines = Vec::new();
     for (i, item) in app.suggestions.iter().enumerate().skip(start).take(visible) {
         let selected = i == app.selected;
-        let bg = if selected { theme.selected_bg } else { Color::Reset };
-        let fg = if selected { theme.selected_fg } else { theme.text };
+        let bg = if selected {
+            theme.selected_bg
+        } else {
+            Color::Reset
+        };
+        let fg = if selected {
+            theme.selected_fg
+        } else {
+            theme.text
+        };
         let row_style = if selected {
-            Style::new()
-                .fg(fg)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD)
+            Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
         } else {
             Style::new().fg(fg)
         };
@@ -33,9 +38,7 @@ pub fn draw_suggestions(frame: &mut Frame, area: Rect, app: &App, theme: &Theme)
         let name_style = if selected {
             row_style
         } else {
-            Style::new()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD)
+            Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)
         };
         let desc_style = if selected {
             Style::new().fg(fg).bg(bg)
@@ -84,15 +87,26 @@ pub fn draw_file_suggestions(frame: &mut Frame, area: Rect, app: &App, theme: &T
     let start = app.selected.saturating_sub(visible.saturating_sub(1));
     let inner_w = area.width.saturating_sub(2) as usize;
     let mut lines = Vec::new();
-    for (i, path) in app.file_suggestions.iter().enumerate().skip(start).take(visible) {
+    for (i, path) in app
+        .file_suggestions
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+    {
         let selected = i == app.selected;
-        let bg = if selected { theme.selected_bg } else { Color::Reset };
-        let fg = if selected { theme.selected_fg } else { theme.text };
+        let bg = if selected {
+            theme.selected_bg
+        } else {
+            Color::Reset
+        };
+        let fg = if selected {
+            theme.selected_fg
+        } else {
+            theme.text
+        };
         let row_style = if selected {
-            Style::new()
-                .fg(fg)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD)
+            Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
         } else {
             Style::new().fg(fg)
         };
@@ -162,12 +176,9 @@ pub fn draw_model_picker(frame: &mut Frame, area: Rect, app: &App, theme: &Theme
     for (i, item) in items.iter().enumerate().skip(start).take(visible) {
         let selected = i == wiz.selected;
         let bg = if selected { theme.warn } else { Color::Reset };
-        let fg = if selected { theme.selected_fg } else { theme.text };
+        let fg = if selected { theme.chip_fg } else { theme.text };
         let row_style = if selected {
-            Style::new()
-                .fg(fg)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD)
+            Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
         } else {
             Style::new().fg(fg)
         };
@@ -216,18 +227,49 @@ pub fn draw_model_picker(frame: &mut Frame, area: Rect, app: &App, theme: &Theme
 }
 
 pub fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    if app.next_selected.is_none() && !app.next_actions.is_empty() {
+        let inner_w = area.width as usize;
+        let hint = " Ctrl+N ";
+        let mut summary = String::new();
+        for (i, action) in app.next_actions.iter().take(2).enumerate() {
+            if i > 0 {
+                summary.push_str(" · ");
+            }
+            summary.push_str(&format!("{}. {}", i + 1, action));
+        }
+        let budget = inner_w.saturating_sub(width(" Next: ") + width(hint));
+        let mut spans = vec![
+            Span::styled(
+                " Next: ",
+                Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(clip(&summary, budget), Style::new().fg(theme.muted)),
+        ];
+        let used = Line::from(spans.clone()).width();
+        if inner_w > used + width(hint) {
+            spans.push(Span::raw(" ".repeat(inner_w - used - width(hint))));
+        }
+        spans.push(Span::styled(hint, Style::new().fg(theme.dim)));
+        frame.render_widget(Paragraph::new(Line::from(spans)), area);
+        return;
+    }
     let focused = app.next_selected.is_some();
     let inner_w = area.width.saturating_sub(2) as usize;
     let mut lines = Vec::new();
     for (i, action) in app.next_actions.iter().take(2).enumerate() {
         let selected = app.next_selected == Some(i);
-        let bg = if selected { theme.selected_bg } else { Color::Reset };
-        let fg = if selected { theme.selected_fg } else { theme.text };
+        let bg = if selected {
+            theme.selected_bg
+        } else {
+            Color::Reset
+        };
+        let fg = if selected {
+            theme.selected_fg
+        } else {
+            theme.text
+        };
         let row_style = if selected {
-            Style::new()
-                .fg(fg)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD)
+            Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
         } else {
             Style::new().fg(fg)
         };
@@ -235,7 +277,7 @@ pub fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App, theme: &Theme
             row_style
         } else {
             Style::new()
-                .fg(theme.selected_fg)
+                .fg(theme.chip_fg)
                 .bg(theme.accent_dim)
                 .add_modifier(Modifier::BOLD)
         };
@@ -252,17 +294,68 @@ pub fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App, theme: &Theme
         lines.push(Line::from(spans));
     }
     let title = if focused {
-        "Next actions · ↑/↓ select · Enter run · Esc close"
+        "Next actions · ↑/↓ select · Enter run · Esc"
     } else {
-        "Next actions · Ctrl+N"
+        "Next actions"
     };
     let color = if focused {
         theme.accent
     } else {
         theme.accent_dim
     };
+    frame.render_widget(Paragraph::new(lines).block(theme.panel(title, color)), area);
+}
+
+pub fn draw_search(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let Some(state) = &app.search else {
+        return;
+    };
+    if area.width < 4 || area.height < 3 {
+        return;
+    }
+    let inner_w = area.width.saturating_sub(2) as usize;
+    let query: String = state.query.iter().collect();
+    let title = if state.matches.is_empty() {
+        "Find · ↑/↓ next · Enter select · Ctrl+Y copy · Esc close".to_string()
+    } else {
+        format!(
+            "Find · {}/{} · ↑/↓ next · Enter select · Ctrl+Y copy · Esc close",
+            state.current + 1,
+            state.matches.len()
+        )
+    };
+    let preview = state
+        .matches
+        .get(state.current)
+        .and_then(|&i| app.entries.get(i))
+        .map(|e| {
+            e.text
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    let mut spans = vec![
+        Span::styled(
+            "/ ",
+            Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(query.clone(), Style::new().fg(theme.text)),
+        Span::styled("▌", Style::new().fg(theme.accent)),
+    ];
+    let used = width("/ ") + width(&query) + 1;
+    if used + 4 < inner_w && !preview.is_empty() {
+        spans.push(Span::styled("  ", Style::new()));
+        spans.push(Span::styled(
+            clip(&preview, inner_w.saturating_sub(used + 2)),
+            Style::new().fg(theme.dim),
+        ));
+    }
     frame.render_widget(
-        Paragraph::new(lines).block(theme.panel(title, color)),
+        Paragraph::new(Line::from(spans)).block(theme.panel(title, theme.accent)),
         area,
     );
 }
@@ -277,18 +370,21 @@ pub fn draw_jobs(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
             Style::new().fg(theme.dim),
         )));
     } else if visible > 0 {
-        let start = app
-            .jobs_selected
-            .saturating_sub(visible.saturating_sub(1));
+        let start = app.jobs_selected.saturating_sub(visible.saturating_sub(1));
         for (i, j) in app.jobs.iter().enumerate().skip(start).take(visible) {
             let selected = i == app.jobs_selected;
-            let bg = if selected { theme.selected_bg } else { Color::Reset };
-            let fg = if selected { theme.selected_fg } else { theme.text };
+            let bg = if selected {
+                theme.selected_bg
+            } else {
+                Color::Reset
+            };
+            let fg = if selected {
+                theme.selected_fg
+            } else {
+                theme.text
+            };
             let row_style = if selected {
-                Style::new()
-                    .fg(fg)
-                    .bg(bg)
-                    .add_modifier(Modifier::BOLD)
+                Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
             } else {
                 Style::new().fg(fg)
             };
@@ -298,11 +394,7 @@ pub fn draw_jobs(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "–".into());
             let dot = if j.running { "●" } else { "○" };
-            let status_color = if j.running {
-                theme.success
-            } else {
-                theme.dim
-            };
+            let status_color = if j.running { theme.success } else { theme.dim };
             let status_style = if selected {
                 row_style
             } else {
@@ -327,10 +419,7 @@ pub fn draw_jobs(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
                         Style::new().fg(theme.text)
                     },
                 ),
-                Span::styled(
-                    format!("[{status} code:{code}]  "),
-                    status_style,
-                ),
+                Span::styled(format!("[{status} code:{code}]  "), status_style),
                 Span::styled(cmd, row_style),
             ];
             if selected {
@@ -349,4 +438,3 @@ pub fn draw_jobs(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
         area,
     );
 }
-

@@ -10,31 +10,38 @@ mod next_actions;
 mod sessions;
 mod shell;
 mod subagent;
+mod tool_summary;
 mod ui;
 
-use app::{AgentMode, App, AppAction, ConnectInfo, PermissionPrompt, QuestionPrompt};
-use model_wizard::{ModelRoleExisting, ModelSaveInfo};
+use app::{
+    AgentMode, App, AppAction, ConnectInfo, PermissionDecision, PermissionPrompt, QuestionPrompt,
+};
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use futures_util::StreamExt;
-use rambo_agent::{Agent, AgentEvent, QuestionAnswer, QuestionProvider, QuestionRequest, Tool, ToolContext, ToolResult};
+use model_wizard::{ModelRoleExisting, ModelSaveInfo};
+use rambo_agent::{
+    Agent, AgentEvent, QuestionAnswer, QuestionProvider, QuestionRequest, Tool, ToolContext,
+    ToolResult,
+};
 use rambo_ai::Message;
 use rambo_host::Host;
 use rambo_host::config::{ModelRole, ProviderConfig, RoleModel};
 use rambo_host::permissions::{Decision, PermissionRule, classify_tool, decide};
 use rambo_host::snapshots::SnapshotStore;
 use rambo_session::{Session, session_dir, title_of};
+use rambo_tools::terminal::TerminalManager;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
-use rambo_tools::terminal::TerminalManager;
 
 struct TuiQuestionProvider {
     tx: mpsc::UnboundedSender<QuestionPrompt>,
@@ -59,7 +66,10 @@ impl QuestionProvider for TuiQuestionProvider {
 }
 
 fn terminal_manager(host: &Host) -> Option<Arc<TerminalManager>> {
-    host.ctx.terminals.as_ref().and_then(|t| t.clone().downcast::<TerminalManager>().ok())
+    host.ctx
+        .terminals
+        .as_ref()
+        .and_then(|t| t.clone().downcast::<TerminalManager>().ok())
 }
 
 fn refresh_jobs(app: &mut App, host: &Host) {
@@ -74,19 +84,24 @@ fn refresh_jobs(app: &mut App, host: &Host) {
 }
 
 fn notify_job_exits(app: &mut App, host: &Host, seen: &mut HashMap<String, bool>) {
-    let Some(m) = terminal_manager(host) else { return; };
+    let Some(m) = terminal_manager(host) else {
+        return;
+    };
     let jobs = m.list();
     for j in &jobs {
         if let Some(prev_running) = seen.get(&j.id).copied() {
             if prev_running && !j.running {
-                let code = j.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "?".into());
+                let code = j
+                    .exit_code
+                    .map(|c| c.to_string())
+                    .unwrap_or_else(|| "?".into());
                 app.push_system(format!("Job {} exited (code {code}): {}", j.id, j.command));
             }
         }
         seen.insert(j.id.clone(), j.running);
     }
     // drop removed? keep map small
-    seen.retain(|id,_| jobs.iter().any(|j| j.id == *id));
+    seen.retain(|id, _| jobs.iter().any(|j| j.id == *id));
     app.jobs = jobs;
 }
 
@@ -148,7 +163,11 @@ fn provider_name_from_url(base_url: &str, existing: &[ProviderConfig]) -> String
     }
 }
 
-pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: bool) -> io::Result<()> {
+pub async fn run(
+    project: Option<PathBuf>,
+    session_path: Option<PathBuf>,
+    yes: bool,
+) -> io::Result<()> {
     let project = super::resolve_project(project);
     let mut host = super::load_host(&project).await;
     let mut session = super::open_or_create_session(&project, &host.paths, session_path);
@@ -163,6 +182,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
         session_label(&session),
         catalog,
     );
+    app.theme = crate::tui::ui::theme::Theme::load(&host.paths.root);
     app.session_file = session.path.clone();
     let (tokens_in, tokens_out) = session.usage_totals();
     app.set_usage(tokens_in, tokens_out);
@@ -183,7 +203,13 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     let (shell_tx, mut shell_rx) = mpsc::unbounded_channel::<shell::ShellResult>();
     let (side_tx, mut side_rx) = mpsc::unbounded_channel::<btw::SideEvent>();
 
-    let mut agent = Some(make_tui_agent(&host, &project, yes, ask_tx.clone(), app.mode));
+    let mut agent = Some(make_tui_agent(
+        &host,
+        &project,
+        yes,
+        ask_tx.clone(),
+        app.mode,
+    ));
     let existing_messages = session.context_messages();
     if !existing_messages.is_empty() {
         app.clear_transcript();
@@ -206,7 +232,9 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     let mut active_turn: Option<ActiveTurn> = None;
     let mut seen_jobs: HashMap<String, bool> = HashMap::new();
     refresh_jobs(&mut app, &host);
-    for j in &app.jobs { seen_jobs.insert(j.id.clone(), j.running); }
+    for j in &app.jobs {
+        seen_jobs.insert(j.id.clone(), j.running);
+    }
 
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
@@ -366,6 +394,10 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                 active_turn = None;
                 agent = Some(done_agent);
                 app.busy = false;
+                app.queued_followups = 0;
+                app.steering_count = 0;
+                app.turn_started = None;
+                app.refresh_git();
                 app.status = "Ready".into();
             }
         }
@@ -382,13 +414,18 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
 }
 
 fn session_label(session: &Session) -> String {
-    session
+    let stem = session
         .path
         .as_ref()
         .and_then(|p| p.file_stem())
         .and_then(|s| s.to_str())
-        .unwrap_or("memory")
-        .to_string()
+        .unwrap_or("memory");
+    if let Some((_, tail)) = stem.rsplit_once('_') {
+        if tail.len() >= 4 {
+            return tail.to_string();
+        }
+    }
+    stem.to_string()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -412,6 +449,7 @@ async fn handle_submit(
             app.push_error(format!("Unknown command /{name} — type / for suggestions"));
             return;
         };
+        app.note_command(name);
         match name {
             "exit" | "quit" => {
                 app.should_quit = true;
@@ -427,7 +465,9 @@ async fn handle_submit(
             }
             "connect" => {
                 if app.busy {
-                    app.push_system("Wait for the current turn before connecting a provider.".into());
+                    app.push_system(
+                        "Wait for the current turn before connecting a provider.".into(),
+                    );
                     return;
                 }
                 let top = host.settings.active_provider();
@@ -451,7 +491,11 @@ async fn handle_submit(
                     app.focus_next_actions();
                     return;
                 }
-                let idx = args.trim().parse::<usize>().ok().filter(|n| *n >= 1 && *n <= app.next_actions.len());
+                let idx = args
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n >= 1 && *n <= app.next_actions.len());
                 let Some(idx) = idx else {
                     app.push_error(format!(
                         "Pick a next action number from 1 to {}.",
@@ -461,7 +505,17 @@ async fn handle_submit(
                 };
                 let action = app.next_actions[idx - 1].clone();
                 app.clear_next_actions();
-                start_turn(app, agent, session, host, ev_tx, done_tx, active_turn, action.clone(), action);
+                start_turn(
+                    app,
+                    agent,
+                    session,
+                    host,
+                    ev_tx,
+                    done_tx,
+                    active_turn,
+                    action.clone(),
+                    action,
+                );
                 return;
             }
             "model" => {
@@ -497,7 +551,10 @@ async fn handle_submit(
             "btw" | "side" => {
                 let question = args.trim();
                 if question.is_empty() {
-                    app.push_system("Usage: /btw <question> — ask a side question about this conversation".into());
+                    app.push_system(
+                        "Usage: /btw <question> — ask a side question about this conversation"
+                            .into(),
+                    );
                     return;
                 }
                 if !host.settings.has_provider() {
@@ -525,7 +582,11 @@ async fn handle_submit(
                     side_tx.clone(),
                 ) {
                     app.side = None;
-                    app.status = if app.busy { "Thinking…".into() } else { "Ready".into() };
+                    app.status = if app.busy {
+                        "Thinking…".into()
+                    } else {
+                        "Ready".into()
+                    };
                     app.push_error(e);
                 }
                 return;
@@ -551,7 +612,15 @@ async fn handle_submit(
                     }
                 };
                 start_turn(
-                    app, agent, session, host, ev_tx, done_tx, active_turn, task, prompt,
+                    app,
+                    agent,
+                    session,
+                    host,
+                    ev_tx,
+                    done_tx,
+                    active_turn,
+                    task,
+                    prompt,
                 );
                 return;
             }
@@ -565,7 +634,9 @@ async fn handle_submit(
             }
             "new" => {
                 if app.busy {
-                    app.push_system("Wait for the current turn before starting a new session.".into());
+                    app.push_system(
+                        "Wait for the current turn before starting a new session.".into(),
+                    );
                     return;
                 }
                 let dir = session_dir(&host.paths.root, project);
@@ -612,9 +683,9 @@ async fn handle_submit(
                     return;
                 };
                 let path = choice.path.clone();
-                if let Err(e) = resume_session(
-                    &path, app, agent, session, host, project, ask_tx, yes,
-                ) {
+                if let Err(e) =
+                    resume_session(&path, app, agent, session, host, project, ask_tx, yes)
+                {
                     app.push_error(e);
                 }
                 return;
@@ -646,7 +717,15 @@ async fn handle_submit(
                         send_busy(text, prompt, queued, app, session, active_turn);
                     } else {
                         start_turn(
-                            app, agent, session, host, ev_tx, done_tx, active_turn, text, prompt,
+                            app,
+                            agent,
+                            session,
+                            host,
+                            ev_tx,
+                            done_tx,
+                            active_turn,
+                            text,
+                            prompt,
                         );
                     }
                 }
@@ -665,7 +744,15 @@ async fn handle_submit(
         send_busy(text.clone(), prompt, queued, app, session, active_turn);
     } else {
         start_turn(
-            app, agent, session, host, ev_tx, done_tx, active_turn, text.clone(), prompt,
+            app,
+            agent,
+            session,
+            host,
+            ev_tx,
+            done_tx,
+            active_turn,
+            text.clone(),
+            prompt,
         );
     }
 }
@@ -768,7 +855,11 @@ fn handle_model_save(
             features: info.features.clone(),
         }),
     );
-    if let Some(p) = settings.providers.iter_mut().find(|p| p.name == provider_name) {
+    if let Some(p) = settings
+        .providers
+        .iter_mut()
+        .find(|p| p.name == provider_name)
+    {
         if p.model.trim().is_empty() || info.role == ModelRole::Balanced {
             p.model = info.model.clone();
         }
@@ -831,8 +922,10 @@ fn send_busy(
     app.auto_scroll = true;
     app.scroll_back = 0;
     app.status = if queued {
+        app.queued_followups = app.queued_followups.saturating_add(1);
         "Queued follow-up".into()
     } else {
+        app.steering_count = app.steering_count.saturating_add(1);
         "Steering current turn".into()
     };
     true
@@ -875,7 +968,11 @@ fn snapshot_step(app: &mut App, host: &Host, project: &Path, undo: bool) {
         return;
     }
     let store = SnapshotStore::new(&host.paths.root, project);
-    let result = if undo { store.undo_last() } else { store.redo_last() };
+    let result = if undo {
+        store.undo_last()
+    } else {
+        store.redo_last()
+    };
     match result {
         Ok(id) => {
             app.clear_next_actions();
@@ -1010,8 +1107,18 @@ fn start_turn(
         return;
     };
     app.model = resolved.model.clone();
+    app.context_limit = resolved.context_size;
+    app.context_tokens = 0;
     app.clear_next_actions();
-    let _ = session.append_message(Message::User { content: prompt.clone() });
+    app.focus_entry = None;
+    app.search = None;
+    app.composer_scroll = 0;
+    app.queued_followups = 0;
+    app.steering_count = 0;
+    app.turn_started = Some(Instant::now());
+    let _ = session.append_message(Message::User {
+        content: prompt.clone(),
+    });
     app.push_user(display);
     app.busy = true;
     app.status = format!("Thinking… ({})", role.label());
@@ -1020,7 +1127,10 @@ fn start_turn(
     let done = done_tx.clone();
     let (steer_tx, steer_rx) = mpsc::unbounded_channel::<String>();
     let (followup_tx, followup_rx) = mpsc::unbounded_channel::<String>();
-    *active_turn = Some(ActiveTurn { steer_tx, followup_tx });
+    *active_turn = Some(ActiveTurn {
+        steer_tx,
+        followup_tx,
+    });
     tokio::spawn(async move {
         let _ = a
             .run_with_steering_and_followup(
@@ -1049,17 +1159,28 @@ fn apply_shell_result(app: &mut App, session: &mut Session, res: shell::ShellRes
         app.push_error(format!("exit code {}: {output}", res.exit_code));
     }
     let stored = if output.is_empty() {
-        format!("Shell command: `{}`\nExit code: {}\nOutput: (no output)", res.command, res.exit_code)
+        format!(
+            "Shell command: `{}`\nExit code: {}\nOutput: (no output)",
+            res.command, res.exit_code
+        )
     } else {
-        format!("Shell command: `{}`\nExit code: {}\nOutput:\n{output}", res.command, res.exit_code)
+        format!(
+            "Shell command: `{}`\nExit code: {}\nOutput:\n{output}",
+            res.command, res.exit_code
+        )
     };
     let _ = session.append_message(Message::User { content: stored });
+    app.refresh_git();
     if !app.busy {
         app.status = "Ready".into();
     }
 }
 
 fn push_help(app: &mut App) {
+    app.push_system(
+        "Shortcuts: Shift+Enter newline · Alt+Enter queue · Ctrl+F find · Ctrl+Y copy · Ctrl+E details · Ctrl+O expand · Ctrl+N next actions · Ctrl+J jobs · Shift+Tab mode · Ctrl+X quit."
+            .into(),
+    );
     app.push_system(format!(
         "Commands: {}. Type / to autocomplete; Tab inserts, Enter runs.",
         app.commands
@@ -1102,9 +1223,7 @@ fn finalize_assistant_message(app: &mut App, final_text: String) {
         }
         return;
     }
-    if had_final
-        && !matches!(app.entries.last(), Some(e) if e.kind == app::EntryKind::Assistant)
-    {
+    if had_final && !matches!(app.entries.last(), Some(e) if e.kind == app::EntryKind::Assistant) {
         app.push_assistant(final_text);
     }
 }
@@ -1114,6 +1233,7 @@ fn apply_agent_event(app: &mut App, session: &mut Session, ev: AgentEvent) {
         AgentEvent::TextDelta(d) => app.assistant_delta(&d),
         AgentEvent::TurnEnd { usage } => {
             app.add_usage(usage.input_tokens, usage.output_tokens);
+            app.context_tokens = usage.input_tokens;
             let _ = session.append_usage(
                 "turn",
                 "default",
@@ -1123,12 +1243,25 @@ fn apply_agent_event(app: &mut App, session: &mut Session, ev: AgentEvent) {
             );
         }
         AgentEvent::ThinkingDelta(_) => app.status = "Thinking…".into(),
-        AgentEvent::ToolStart { id, name, .. } => {
+        AgentEvent::ToolStart {
+            id,
+            name,
+            arguments,
+            ..
+        } => {
             app.status = format!("Tool {name}");
-            app.push_tool_start(id, name);
+            let summary = tool_summary::format_call(&name, &arguments);
+            let detail = tool_summary::preview(&name, &arguments);
+            app.push_tool_call(id, summary, detail);
         }
-        AgentEvent::ToolEnd { id, name, is_error, .. } => {
-            app.push_tool_end(&id, &name, is_error);
+        AgentEvent::ToolEnd {
+            id,
+            name,
+            is_error,
+            content,
+            ..
+        } => {
+            app.push_tool_end_with_content(&id, &name, is_error, Some(&content));
             app.status = if is_error {
                 format!("{name} error")
             } else {
@@ -1144,8 +1277,13 @@ fn apply_agent_event(app: &mut App, session: &mut Session, ev: AgentEvent) {
             app.push_system(format!("Fallback {from} → {to}: {error}"));
         }
         AgentEvent::VerifyFailed(msg) => app.push_system(format!("Verify failed: {msg}")),
-        AgentEvent::Compacted { before_tokens, after_tokens } => {
-            app.push_system(format!("Context compacted {before_tokens} → {after_tokens}"));
+        AgentEvent::Compacted {
+            before_tokens,
+            after_tokens,
+        } => {
+            app.push_system(format!(
+                "Context compacted {before_tokens} → {after_tokens}"
+            ));
         }
         AgentEvent::Error(e) => app.push_error(e),
         AgentEvent::InstallRequested { tool, command } => {
@@ -1174,17 +1312,20 @@ fn make_tui_agent(
         }
     };
     let prompt = format!("{}\n\n## Active mode\n{mode_text}\n", host.system_prompt());
+    let always = Arc::new(Mutex::new(HashSet::new()));
     let tools = tui_tools(
         host.tools.clone(),
         host.settings.permissions.clone(),
         yes || host.settings.auto_approve,
         ask_tx,
         mode,
+        always,
     );
     let mut agent = Agent::new(provider, model, prompt).with_tools(tools);
     if mode == AgentMode::Build {
-        agent.verify =
-            Some(Arc::new(rambo_host::verify::ProjectVerify::new(project.to_path_buf())));
+        agent.verify = Some(Arc::new(rambo_host::verify::ProjectVerify::new(
+            project.to_path_buf(),
+        )));
     }
     agent
 }
@@ -1195,6 +1336,7 @@ fn tui_tools(
     yes: bool,
     ask_tx: mpsc::UnboundedSender<PermissionPrompt>,
     mode: AgentMode,
+    always: Arc<Mutex<HashSet<String>>>,
 ) -> Vec<Arc<dyn Tool>> {
     let mut out: Vec<Arc<dyn Tool>> = Vec::new();
     for inner in tools {
@@ -1207,6 +1349,7 @@ fn tui_tools(
             yes,
             ask_tx: ask_tx.clone(),
             mode,
+            always: always.clone(),
         }) as Arc<dyn Tool>);
     }
     out
@@ -1218,6 +1361,7 @@ struct TuiPermTool {
     yes: bool,
     ask_tx: mpsc::UnboundedSender<PermissionPrompt>,
     mode: AgentMode,
+    always: Arc<Mutex<HashSet<String>>>,
 }
 
 #[async_trait::async_trait]
@@ -1247,24 +1391,31 @@ impl Tool for TuiPermTool {
         if self.mode == AgentMode::Plan && action == "shell" && decision == Decision::Allow {
             decision = Decision::Ask;
         }
+        if decision == Decision::Allow && self.always.lock().unwrap().contains(&name) {
+            return self.inner.execute(args, ctx).await;
+        }
         match decision {
             Decision::Allow => self.inner.execute(args, ctx).await,
             Decision::Deny => ToolResult::err(format!("permission denied: {name}")),
             Decision::Ask => {
-                if self.yes {
+                if self.yes || self.always.lock().unwrap().contains(&name) {
                     return self.inner.execute(args, ctx).await;
                 }
                 let (tx, rx) = oneshot::channel();
                 let prompt = PermissionPrompt {
                     tool: name.clone(),
-                    detail: format!("{action}: {resource}"),
+                    detail: tool_summary::permission_detail(&name, &action, &resource, args),
                     respond: tx,
                 };
                 if self.ask_tx.send(prompt).is_err() {
                     return ToolResult::err(format!("permission dialog unavailable: {name}"));
                 }
                 match rx.await {
-                    Ok(true) => self.inner.execute(args, ctx).await,
+                    Ok(PermissionDecision::Allow) => self.inner.execute(args, ctx).await,
+                    Ok(PermissionDecision::Always) => {
+                        self.always.lock().unwrap().insert(name.clone());
+                        self.inner.execute(args, ctx).await
+                    }
                     _ => ToolResult::err(format!("permission denied: {name}")),
                 }
             }

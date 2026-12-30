@@ -3,13 +3,13 @@
 
 use crate::tui::app::{App, QuestionState, SessionPicker, SideQuestion};
 use crate::tui::ui::markdown;
-use crate::tui::ui::theme::{clip, fill_row, spinner, width, Theme};
+use crate::tui::ui::theme::{Theme, clip, fill_row, spinner, width};
+use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::prelude::Stylize;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
-use ratatui::Frame;
 
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
     let w = width.min(area.width);
@@ -30,92 +30,158 @@ pub fn draw_session_picker(
     theme: &Theme,
 ) {
     let modal_w = area.width.saturating_sub(8).clamp(44, 96).min(area.width);
-    let height = (picker.items.len() as u16 + 2).clamp(5, 16).min(area.height);
+    let mut groups = 0usize;
+    let mut last_proj: Option<&std::path::Path> = None;
+    for item in &picker.items {
+        if last_proj != Some(item.project.as_path()) {
+            groups += 1;
+            last_proj = Some(item.project.as_path());
+        }
+    }
+    let rename_h = if picker.rename.is_some() { 1u16 } else { 0 };
+    let desired = (picker.items.len() + groups) as u16 + 2 + rename_h;
+    let height = desired.clamp(5, 20).min(area.height);
     if modal_w < 4 || height < 3 {
         return;
     }
     let rect = centered(area, modal_w, height);
     frame.render_widget(Clear, rect);
-    let visible = height.saturating_sub(2) as usize;
-    let start = if picker.selected >= visible {
-        picker.selected + 1 - visible
+    let visible = height.saturating_sub(2 + rename_h) as usize;
+    let inner_w = modal_w.saturating_sub(2) as usize;
+    enum Row {
+        Project(usize),
+        Item(usize),
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    let mut last_proj: Option<&std::path::Path> = None;
+    for (i, item) in picker.items.iter().enumerate() {
+        if last_proj != Some(item.project.as_path()) {
+            rows.push(Row::Project(i));
+            last_proj = Some(item.project.as_path());
+        }
+        rows.push(Row::Item(i));
+    }
+    let selected_row = rows
+        .iter()
+        .position(|r| matches!(r, Row::Item(i) if *i == picker.selected))
+        .unwrap_or(0);
+    let start = if visible > 0 && selected_row >= visible {
+        selected_row + 1 - visible
     } else {
         0
     };
-    let inner_w = modal_w.saturating_sub(2) as usize;
     let mut lines: Vec<Line<'static>> = Vec::new();
-    for (i, item) in picker
-        .items
-        .iter()
-        .enumerate()
-        .skip(start)
-        .take(visible)
-    {
-        let selected = i == picker.selected;
-        let current = app.session_file.as_deref() == Some(item.path.as_path());
-        let bg = if selected { theme.selected_bg } else { Color::Reset };
-        let fg = if selected { theme.selected_fg } else { theme.text };
-        let row_style = if selected {
-            Style::new()
-                .fg(fg)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::new().fg(fg)
-        };
-        let show_id = inner_w >= 34;
-        let show_current = current && inner_w >= 42;
-        let short_id = item.short_id();
-        let reserved = if show_id { 2 + width(&short_id) } else { 0 }
-            + if show_current { 10 } else { 0 };
-        let title_budget = inner_w.saturating_sub(2 + 5 + reserved);
-        let title = clip(&item.title, title_budget.max(4));
-        let mut spans = vec![
-            Span::styled(
-                if selected { "▸ " } else { "  " },
-                if selected {
-                    row_style
+    for row in rows.iter().skip(start).take(visible) {
+        match row {
+            Row::Project(i) => {
+                if let Some(item) = picker.items.get(*i) {
+                    let label = format!("  {}", item.project.display());
+                    lines.push(Line::from(Span::styled(
+                        clip(&label, inner_w),
+                        Style::new().fg(theme.info),
+                    )));
+                }
+            }
+            Row::Item(i) => {
+                let Some(item) = picker.items.get(*i) else {
+                    continue;
+                };
+                let selected = *i == picker.selected;
+                let current = app.session_file.as_deref() == Some(item.path.as_path());
+                let bg = if selected {
+                    theme.selected_bg
                 } else {
-                    Style::new().fg(theme.accent)
-                },
+                    Color::Reset
+                };
+                let fg = if selected {
+                    theme.selected_fg
+                } else {
+                    theme.text
+                };
+                let row_style = if selected {
+                    Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new().fg(fg)
+                };
+                let age = item.age_label();
+                let show_id = inner_w >= 40;
+                let show_current = current && inner_w >= 48;
+                let short_id = item.short_id();
+                let reserved = width(&age)
+                    + if show_id { 2 + width(&short_id) } else { 0 }
+                    + if show_current { 10 } else { 0 };
+                let title_budget = inner_w.saturating_sub(2 + 5 + reserved + 2);
+                let title = clip(&item.title, title_budget.max(4));
+                let mut spans = vec![
+                    Span::styled(
+                        if selected { "▸ " } else { "  " },
+                        if selected {
+                            row_style
+                        } else {
+                            Style::new().fg(theme.accent)
+                        },
+                    ),
+                    Span::styled(
+                        format!("{}. ", *i + 1),
+                        if selected {
+                            row_style
+                        } else {
+                            Style::new().fg(theme.dim)
+                        },
+                    ),
+                    Span::styled(title, row_style),
+                ];
+                if show_id {
+                    spans.push(Span::styled(
+                        format!("  {short_id}"),
+                        if selected {
+                            Style::new().fg(fg).bg(bg)
+                        } else {
+                            Style::new().fg(theme.faint)
+                        },
+                    ));
+                }
+                if show_current {
+                    spans.push(Span::styled(
+                        "  current",
+                        if selected {
+                            Style::new().fg(fg).bg(bg)
+                        } else {
+                            Style::new().fg(theme.success)
+                        },
+                    ));
+                }
+                spans.push(Span::styled(
+                    format!("  {age}"),
+                    if selected {
+                        Style::new().fg(fg).bg(bg)
+                    } else {
+                        Style::new().fg(theme.dim)
+                    },
+                ));
+                if selected {
+                    spans = fill_row(spans, inner_w, Style::new().bg(bg));
+                }
+                lines.push(Line::from(spans));
+            }
+        }
+    }
+    if let Some(rename) = &picker.rename {
+        let input: String = rename.input.iter().collect();
+        lines.push(Line::from(vec![
+            Span::styled(
+                " Rename: ",
+                Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("{}. ", i + 1),
-                if selected {
-                    row_style
-                } else {
-                    Style::new().fg(theme.dim)
-                },
+                clip(&input, inner_w.saturating_sub(10)),
+                Style::new().fg(theme.text),
             ),
-            Span::styled(title, row_style),
-        ];
-        if show_id {
-            spans.push(Span::styled(
-                format!("  {short_id}"),
-                if selected {
-                    Style::new().fg(fg).bg(bg)
-                } else {
-                    Style::new().fg(theme.faint)
-                },
-            ));
-        }
-        if show_current {
-            spans.push(Span::styled(
-                "  current",
-                if selected {
-                    Style::new().fg(fg).bg(bg)
-                } else {
-                    Style::new().fg(theme.success)
-                },
-            ));
-        }
-        if selected {
-            spans = fill_row(spans, inner_w, Style::new().bg(bg));
-        }
-        lines.push(Line::from(spans));
+            Span::styled("▌", Style::new().fg(theme.accent)),
+        ]));
     }
     let title = format!(
-        "Sessions · {} · ↑/↓ Enter resume · Esc",
+        "Sessions · {} · ↑/↓ Enter resume · r rename · d delete · Esc",
         picker.items.len()
     );
     frame.render_widget(
@@ -179,7 +245,10 @@ pub fn draw_side(frame: &mut Frame, area: Rect, side: &SideQuestion, theme: &The
     }
     let rect = centered(area, width, height);
     frame.render_widget(Clear, rect);
-    let block = theme.panel("Side question · Esc close · c copy · ↑/↓ scroll", theme.info);
+    let block = theme.panel(
+        "Side question · Esc close · c copy · ↑/↓ scroll",
+        theme.info,
+    );
     frame.render_widget(
         Paragraph::new(lines)
             .block(block)
@@ -197,44 +266,58 @@ pub fn draw_permission(
     queued: usize,
     theme: &Theme,
 ) {
-    let width = area.width.saturating_sub(8).clamp(36, 72).min(area.width);
+    let width = area.width.saturating_sub(8).clamp(36, 76).min(area.width);
     if width < 4 || area.height < 3 {
         return;
     }
     let inner_w = width.saturating_sub(2).max(1) as usize;
-    let lines = vec![
-        Line::from(Span::styled(
-            format!("Allow tool: {tool}"),
-            Style::new().fg(theme.text).add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            detail.to_string(),
-            Style::new().fg(theme.muted),
-        )),
-        Line::raw(""),
-        Line::from(vec![
-            Span::styled(
-                " y Allow ",
-                Style::new()
-                    .fg(theme.selected_fg)
-                    .bg(theme.success)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" "),
-            Span::styled(
-                " n Deny ",
-                Style::new()
-                    .fg(theme.selected_fg)
-                    .bg(theme.error)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" "),
-            Span::styled(
-                "Enter allow · Esc deny",
-                Style::new().fg(theme.dim),
-            ),
-        ]),
-    ];
+    let mut lines = vec![Line::from(Span::styled(
+        format!("Allow tool: {tool}"),
+        Style::new().fg(theme.text).add_modifier(Modifier::BOLD),
+    ))];
+    for part in detail.lines() {
+        let color = if part.starts_with('+') {
+            theme.success
+        } else if part.starts_with('-') {
+            theme.error
+        } else if part.starts_with('@') || part.starts_with('$') {
+            theme.info
+        } else {
+            theme.muted
+        };
+        lines.push(Line::from(Span::styled(
+            clip(part, inner_w),
+            Style::new().fg(color),
+        )));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from(vec![
+        Span::styled(
+            " y Allow ",
+            Style::new()
+                .fg(theme.chip_fg)
+                .bg(theme.success)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            " a Always ",
+            Style::new()
+                .fg(theme.chip_fg)
+                .bg(theme.info)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            " n Deny ",
+            Style::new()
+                .fg(theme.chip_fg)
+                .bg(theme.error)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled("Enter allow · Esc deny", Style::new().fg(theme.dim)),
+    ]));
     let needed = Paragraph::new(lines.clone())
         .wrap(Wrap { trim: false })
         .line_count(inner_w as u16) as u16
@@ -279,23 +362,24 @@ pub fn draw_question(frame: &mut Frame, area: Rect, state: &QuestionState, theme
     lines.push(Line::raw(""));
     for (i, opt) in req.options.iter().enumerate() {
         let selected = !state.custom_mode && state.selected == i;
-        let bg = if selected { theme.selected_bg } else { Color::Reset };
-        let fg = if selected { theme.selected_fg } else { theme.text };
+        let bg = if selected {
+            theme.selected_bg
+        } else {
+            Color::Reset
+        };
+        let fg = if selected {
+            theme.selected_fg
+        } else {
+            theme.text
+        };
         let row_style = if selected {
-            Style::new()
-                .fg(fg)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD)
+            Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
         } else {
             Style::new().fg(fg)
         };
         let checked = state.checked.get(i).copied().unwrap_or(false);
         let mark = if req.multiple {
-            if checked {
-                "[x]"
-            } else {
-                "[ ]"
-            }
+            if checked { "[x]" } else { "[ ]" }
         } else if selected {
             "●"
         } else {
@@ -327,13 +411,18 @@ pub fn draw_question(frame: &mut Frame, area: Rect, state: &QuestionState, theme
     if req.allow_custom {
         let idx = req.options.len();
         let selected = state.custom_mode || state.selected == idx;
-        let bg = if selected { theme.selected_bg } else { Color::Reset };
-        let fg = if selected { theme.selected_fg } else { theme.text };
+        let bg = if selected {
+            theme.selected_bg
+        } else {
+            Color::Reset
+        };
+        let fg = if selected {
+            theme.selected_fg
+        } else {
+            theme.text
+        };
         let row_style = if selected {
-            Style::new()
-                .fg(fg)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD)
+            Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
         } else {
             Style::new().fg(fg)
         };
@@ -345,7 +434,11 @@ pub fn draw_question(frame: &mut Frame, area: Rect, state: &QuestionState, theme
         };
         let mut spans = vec![
             Span::styled(
-                if selected && !state.custom_mode { "▸ " } else { "  " },
+                if selected && !state.custom_mode {
+                    "▸ "
+                } else {
+                    "  "
+                },
                 if selected {
                     row_style
                 } else {
@@ -367,10 +460,7 @@ pub fn draw_question(frame: &mut Frame, area: Rect, state: &QuestionState, theme
     } else {
         "↑/↓ select · Enter confirm · Esc cancel"
     };
-    lines.push(Line::from(Span::styled(
-        hint,
-        Style::new().fg(theme.dim),
-    )));
+    lines.push(Line::from(Span::styled(hint, Style::new().fg(theme.dim))));
     let needed = Paragraph::new(lines.clone())
         .wrap(Wrap { trim: false })
         .line_count(inner_w as u16) as u16

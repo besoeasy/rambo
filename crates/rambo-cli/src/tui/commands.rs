@@ -1,4 +1,4 @@
-//! Slash-command catalog and fuzzy-ish completion.
+//! Slash-command catalog and fuzzy completion with recent-command ranking.
 
 use rambo_host::prompts::PromptCommand;
 
@@ -60,8 +60,24 @@ fn cmd(name: &str, description: &str) -> CommandItem {
 fn is_builtin(name: &str) -> bool {
     matches!(
         name,
-        "help" | "version" | "connect" | "model" | "next" | "btw" | "side" | "undo" | "redo" | "build"
-            | "plan" | "new" | "sessions" | "resume" | "jobs" | "clear" | "exit" | "quit"
+        "help"
+            | "version"
+            | "connect"
+            | "model"
+            | "next"
+            | "btw"
+            | "side"
+            | "undo"
+            | "redo"
+            | "build"
+            | "plan"
+            | "new"
+            | "sessions"
+            | "resume"
+            | "jobs"
+            | "clear"
+            | "exit"
+            | "quit"
     )
 }
 
@@ -69,9 +85,54 @@ pub fn find<'a>(commands: &'a [CommandItem], name: &str) -> Option<&'a CommandIt
     commands.iter().find(|c| c.name == name)
 }
 
-/// Return completion matches for the current input. Suggestions are only
-/// active while typing the command word itself (`/foo`, no arguments yet).
-pub fn completions(commands: &[CommandItem], input: &str) -> Vec<CommandItem> {
+/// Fuzzy subsequence score: higher is better. Prefix and consecutive matches
+/// win over scattered letters; recent commands get a boost separately.
+fn fuzzy_score(query: &str, name: &str) -> Option<i32> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let q: Vec<char> = query.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    let mut score = 0i32;
+    let mut qi = 0usize;
+    let mut last_match: Option<usize> = None;
+    for (ni, ch) in n.iter().enumerate() {
+        if qi >= q.len() {
+            break;
+        }
+        if *ch == q[qi] {
+            if ni == 0 {
+                score += 12;
+            }
+            if qi == 0 && name.starts_with(query) {
+                score += 30;
+            }
+            if let Some(last) = last_match {
+                if ni == last + 1 {
+                    score += 14;
+                } else {
+                    score -= ((ni - last - 1) as i32).min(10);
+                }
+            }
+            score += 20;
+            last_match = Some(ni);
+            qi += 1;
+        }
+    }
+    if qi < q.len() {
+        return None;
+    }
+    // Prefer shorter names when match quality ties.
+    Some(score - (n.len() as i32))
+}
+
+/// Completion matches for the command word, ranked by fuzzy match quality and
+/// recent usage. `recent` is newest first.
+pub fn completions_ranked(
+    commands: &[CommandItem],
+    input: &str,
+    recent: &[String],
+) -> Vec<CommandItem> {
     let Some(rest) = input.strip_prefix('/') else {
         return Vec::new();
     };
@@ -79,14 +140,33 @@ pub fn completions(commands: &[CommandItem], input: &str) -> Vec<CommandItem> {
         return Vec::new();
     }
     let q = rest.to_lowercase();
-    commands
-        .iter()
-        .filter(|c| {
-            let n = c.name.to_lowercase();
-            q.is_empty() || n.starts_with(&q) || n.contains(&q)
-        })
-        .cloned()
-        .collect()
+    let mut scored: Vec<(i32, usize, CommandItem)> = Vec::new();
+    for (idx, cmd) in commands.iter().enumerate() {
+        let name = cmd.name.to_lowercase();
+        let Some(base) = fuzzy_score(&q, &name) else {
+            continue;
+        };
+        let recent_boost = recent
+            .iter()
+            .position(|r| r == &cmd.name)
+            .map(|pos| 80 - (pos as i32) * 6)
+            .unwrap_or(0);
+        let empty_bonus = if q.is_empty() { 100 - idx as i32 } else { 0 };
+        scored.push((base + recent_boost + empty_bonus, idx, cmd.clone()));
+    }
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.name.cmp(&b.2.name))
+    });
+    scored.into_iter().map(|(_, _, c)| c).collect()
+}
+
+/// Return completion matches for the current input. Suggestions are only
+/// active while typing the command word itself (`/foo`, no arguments yet).
+#[allow(dead_code)]
+pub fn completions(commands: &[CommandItem], input: &str) -> Vec<CommandItem> {
+    completions_ranked(commands, input, &[])
 }
 
 /// Parse `/name args...` into (name, args).
@@ -117,9 +197,29 @@ mod tests {
     }
 
     #[test]
+    fn fuzzy_matches_subsequences() {
+        let cmds = build_commands(&[]);
+        let got = completions(&cmds, "/cn");
+        assert_eq!(got.first().map(|c| c.name.as_str()), Some("connect"));
+        let got = completions(&cmds, "/ses");
+        assert_eq!(got.first().map(|c| c.name.as_str()), Some("sessions"));
+    }
+
+    #[test]
+    fn recent_commands_rank_first() {
+        let cmds = build_commands(&[]);
+        let recent = vec!["model".to_string()];
+        let got = completions_ranked(&cmds, "/", &recent);
+        assert_eq!(got[0].name, "model");
+    }
+
+    #[test]
     fn parses_command_and_args() {
         assert_eq!(parse_slash("/help"), Some(("help", "")));
-        assert_eq!(parse_slash("/review src/a.rs"), Some(("review", "src/a.rs")));
+        assert_eq!(
+            parse_slash("/review src/a.rs"),
+            Some(("review", "src/a.rs"))
+        );
         assert_eq!(parse_slash("/"), None);
     }
 }

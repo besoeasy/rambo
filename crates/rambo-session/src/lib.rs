@@ -38,19 +38,40 @@ pub struct Entry {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EntryKind {
-    Message { message: Message },
-    ModelChange { provider: String, model_id: String },
-    ThinkingLevelChange { thinking_level: String },
+    Message {
+        message: Message,
+    },
+    ModelChange {
+        provider: String,
+        model_id: String,
+    },
+    ThinkingLevelChange {
+        thinking_level: String,
+    },
     Compaction {
         summary: String,
         first_kept_entry_id: String,
         tokens_before: u64,
     },
-    BranchSummary { from_id: String, summary: String },
-    ContextEdit { target_id: String, replacement: Option<String> },
-    Label { target_id: String, label: Option<String> },
-    SessionInfo { name: String },
-    Custom { custom_type: String, data: serde_json::Value },
+    BranchSummary {
+        from_id: String,
+        summary: String,
+    },
+    ContextEdit {
+        target_id: String,
+        replacement: Option<String>,
+    },
+    Label {
+        target_id: String,
+        label: Option<String>,
+    },
+    SessionInfo {
+        name: String,
+    },
+    Custom {
+        custom_type: String,
+        data: serde_json::Value,
+    },
     CustomMessage {
         custom_type: String,
         content: String,
@@ -279,16 +300,22 @@ impl Session {
     }
 
     pub fn title(&self) -> String {
+        let mut first_user: Option<String> = None;
+        let mut named: Option<String> = None;
         for e in self.path_to(None) {
             match &e.kind {
-                EntryKind::SessionInfo { name } => return name.clone(),
+                EntryKind::SessionInfo { name } if !name.trim().is_empty() => {
+                    named = Some(name.clone());
+                }
                 EntryKind::Message {
                     message: Message::User { content },
-                } => return content.chars().take(60).collect(),
+                } if first_user.is_none() => {
+                    first_user = Some(content.chars().take(60).collect());
+                }
                 _ => {}
             }
         }
-        "New session".into()
+        named.or(first_user).unwrap_or_else(|| "New session".into())
     }
 
     /// Fork the active branch into a new session at `path`.
@@ -327,7 +354,13 @@ pub fn session_dir(data_dir: &Path, cwd: &Path) -> PathBuf {
     let cleaned: String = s
         .trim_start_matches('/')
         .chars()
-        .map(|c| if c == '/' || c == '\\' || c == ':' { '-' } else { c })
+        .map(|c| {
+            if c == '/' || c == '\\' || c == ':' {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     data_dir.join("sessions").join(format!("--{cleaned}--"))
 }
@@ -357,7 +390,9 @@ pub fn list_projects(data_dir: &Path) -> Vec<(PathBuf, Vec<PathBuf>)> {
         if !bucket.is_dir() {
             continue;
         }
-        let Ok(rd) = fs::read_dir(&bucket) else { continue };
+        let Ok(rd) = fs::read_dir(&bucket) else {
+            continue;
+        };
         let mut sessions: Vec<PathBuf> = rd
             .filter_map(|x| x.ok().map(|x| x.path()))
             .filter(|p| p.extension().map(|x| x == "jsonl").unwrap_or(false))
@@ -367,7 +402,10 @@ pub fn list_projects(data_dir: &Path) -> Vec<(PathBuf, Vec<PathBuf>)> {
         let Some(mut iter) = sessions.iter().next().map(|p| header_cwd(p)) else {
             continue;
         };
-        let Some(cwd) = iter.take().or_else(|| sessions.iter().find_map(|p| header_cwd(p))) else {
+        let Some(cwd) = iter
+            .take()
+            .or_else(|| sessions.iter().find_map(|p| header_cwd(p)))
+        else {
             continue;
         };
         out.push((PathBuf::from(cwd), sessions));
@@ -383,7 +421,11 @@ pub fn list_projects(data_dir: &Path) -> Vec<(PathBuf, Vec<PathBuf>)> {
 /// remain. `active` (the current session) is never deleted. Session
 /// filenames start with a timestamp, so ascending name order is oldest
 /// first. Returns the number of removed files.
-pub fn prune_sessions_in_dir(dir: &Path, keep: usize, active: Option<&Path>) -> std::io::Result<usize> {
+pub fn prune_sessions_in_dir(
+    dir: &Path,
+    keep: usize,
+    active: Option<&Path>,
+) -> std::io::Result<usize> {
     let Ok(rd) = fs::read_dir(dir) else {
         return Ok(0);
     };
@@ -412,8 +454,8 @@ pub fn prune_sessions_in_dir(dir: &Path, keep: usize, active: Option<&Path>) -> 
     Ok(removed)
 }
 
-/// Lightweight title lookup from a JSONL session file (stops at first
-/// SessionInfo name or first user message; avoids loading whole history).
+/// Lightweight title lookup from a JSONL session file: latest SessionInfo
+/// name wins, otherwise the first user message (avoids parsing into Message).
 pub fn title_of(path: &Path) -> String {
     let Ok(file) = fs::File::open(path) else {
         return "New session".into();
@@ -421,6 +463,8 @@ pub fn title_of(path: &Path) -> String {
     let reader = BufReader::new(file);
     let mut lines = reader.lines();
     let _ = lines.next(); // header
+    let mut first_user: Option<String> = None;
+    let mut named: Option<String> = None;
     for line in lines.flatten() {
         if line.trim().is_empty() {
             continue;
@@ -430,18 +474,20 @@ pub fn title_of(path: &Path) -> String {
         };
         match entry.kind {
             EntryKind::SessionInfo { name } if !name.trim().is_empty() => {
-                return name.chars().take(80).collect();
+                named = Some(name.chars().take(80).collect());
             }
-            EntryKind::Message { message: Message::User { content } } => {
+            EntryKind::Message {
+                message: Message::User { content },
+            } if first_user.is_none() => {
                 let title = content.trim().lines().next().unwrap_or("").trim();
                 if !title.is_empty() && !title.starts_with('[') {
-                    return title.chars().take(64).collect();
+                    first_user = Some(title.chars().take(64).collect());
                 }
             }
             _ => {}
         }
     }
-    "New session".into()
+    named.or(first_user).unwrap_or_else(|| "New session".into())
 }
 
 pub fn list_sessions(data_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
@@ -466,7 +512,9 @@ mod tests {
     fn tree_branch_and_context() {
         let mut s = Session::create_in_memory("/tmp/p");
         let a = s
-            .append_message(Message::User { content: "hello".into() })
+            .append_message(Message::User {
+                content: "hello".into(),
+            })
             .unwrap();
         let b = s
             .append_message(Message::Assistant {
@@ -489,8 +537,10 @@ mod tests {
     #[test]
     fn compaction_replaces_old_messages() {
         let mut s = Session::create_in_memory("/tmp/p");
-        s.append_message(Message::User { content: "u1".into() })
-            .unwrap();
+        s.append_message(Message::User {
+            content: "u1".into(),
+        })
+        .unwrap();
         let keep = s
             .append_message(Message::Assistant {
                 content: "a1".into(),
@@ -503,8 +553,10 @@ mod tests {
             tokens_before: 100,
         })
         .unwrap();
-        s.append_message(Message::User { content: "u2".into() })
-            .unwrap();
+        s.append_message(Message::User {
+            content: "u2".into(),
+        })
+        .unwrap();
         let ctx = s.context_messages();
         assert_eq!(ctx.len(), 3);
         match &ctx[0] {
@@ -518,8 +570,10 @@ mod tests {
     fn roundtrip_file() {
         let dir = std::env::temp_dir().join(format!("rambo-sess-{}", Uuid::new_v4()));
         let mut s = Session::create(&dir, Path::new("/tmp/p")).unwrap();
-        s.append_message(Message::User { content: "persist".into() })
-            .unwrap();
+        s.append_message(Message::User {
+            content: "persist".into(),
+        })
+        .unwrap();
         let path = s.path.clone().unwrap();
         let loaded = Session::open(&path).unwrap();
         assert_eq!(loaded.context_messages().len(), 1);
@@ -531,8 +585,15 @@ mod tests {
     fn title_of_reads_first_user_message_without_full_open() {
         let dir = std::env::temp_dir().join(format!("rambo-title-{}", Uuid::new_v4()));
         let mut s = Session::create(&dir, Path::new("/tmp/p")).unwrap();
-        s.append_message(Message::User { content: "Fix the login crash\nmore detail".into() }).unwrap();
-        s.append_message(Message::Assistant { content: "ok".into(), tool_calls: vec![] }).unwrap();
+        s.append_message(Message::User {
+            content: "Fix the login crash\nmore detail".into(),
+        })
+        .unwrap();
+        s.append_message(Message::Assistant {
+            content: "ok".into(),
+            tool_calls: vec![],
+        })
+        .unwrap();
         let path = s.path.clone().unwrap();
         assert_eq!(title_of(&path), "Fix the login crash");
         fs::remove_dir_all(dir).unwrap();

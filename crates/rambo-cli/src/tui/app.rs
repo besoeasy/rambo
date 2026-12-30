@@ -4,24 +4,45 @@ use crate::tui::attachments;
 use crate::tui::btw::SideEvent;
 use crate::tui::commands::{self, CommandItem};
 use crate::tui::model_wizard::{ModelSaveInfo, ModelWizard};
-use crate::tui::sessions::SessionChoice;
-use rambo_agent::{QuestionAnswer, QuestionRequest};
+use crate::tui::sessions::{self, SessionChoice};
+use crate::tui::ui::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rambo_agent::{QuestionAnswer, QuestionRequest};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::{Instant, SystemTime};
 use tokio::sync::oneshot;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionDecision {
+    Allow,
+    Deny,
+    Always,
+}
 
 pub struct PermissionPrompt {
     pub tool: String,
     pub detail: String,
-    pub respond: oneshot::Sender<bool>,
+    pub respond: oneshot::Sender<PermissionDecision>,
 }
 
 pub struct QuestionPrompt {
     pub request: QuestionRequest,
     pub respond: oneshot::Sender<Option<QuestionAnswer>>,
+}
+
+pub struct SearchState {
+    pub query: Vec<char>,
+    pub cursor: usize,
+    pub matches: Vec<usize>,
+    pub current: usize,
+}
+
+pub struct RenameState {
+    pub input: Vec<char>,
+    pub cursor: usize,
 }
 
 pub struct QuestionState {
@@ -90,8 +111,26 @@ pub struct Entry {
     pub text: String,
     pub tool_id: Option<String>,
     pub status: Option<String>,
-    /// Live detail for tool entries (e.g. subagent activity).
+    /// Live detail for tool entries (e.g. subagent activity or diff preview).
     pub detail: Option<String>,
+    pub created_at: SystemTime,
+    pub started_at: Option<Instant>,
+    pub duration_ms: Option<u64>,
+}
+
+impl Entry {
+    pub fn new(kind: EntryKind, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            tool_id: None,
+            status: None,
+            detail: None,
+            created_at: SystemTime::now(),
+            started_at: None,
+            duration_ms: None,
+        }
+    }
 }
 
 pub struct SideQuestion {
@@ -106,6 +145,7 @@ pub struct SideQuestion {
 pub struct SessionPicker {
     pub items: Vec<SessionChoice>,
     pub selected: usize,
+    pub rename: Option<RenameState>,
 }
 
 pub enum AppAction {
@@ -153,6 +193,8 @@ pub struct App {
     pub mode: AgentMode,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub context_tokens: u64,
+    pub context_limit: Option<u32>,
     pub next_actions: Vec<String>,
     pub next_open: bool,
     pub next_selected: Option<usize>,
@@ -162,6 +204,17 @@ pub struct App {
     pub should_quit: bool,
     /// Frame counter used for spinners and other lightweight animations.
     pub tick: u64,
+    pub theme: Theme,
+    pub git: Option<String>,
+    pub show_tool_details: bool,
+    pub composer_expanded: bool,
+    pub composer_scroll: usize,
+    pub queued_followups: usize,
+    pub steering_count: usize,
+    pub recent_commands: Vec<String>,
+    pub search: Option<SearchState>,
+    pub focus_entry: Option<usize>,
+    pub turn_started: Option<Instant>,
 }
 
 impl App {
@@ -172,6 +225,7 @@ impl App {
         session: String,
         commands: Vec<CommandItem>,
     ) -> Self {
+        let git = git_summary(&project_dir);
         let mut app = Self {
             project,
             project_dir,
@@ -203,6 +257,8 @@ impl App {
             mode: AgentMode::Build,
             input_tokens: 0,
             output_tokens: 0,
+            context_tokens: 0,
+            context_limit: None,
             next_actions: Vec::new(),
             next_open: false,
             next_selected: None,
@@ -211,9 +267,30 @@ impl App {
             jobs: Vec::new(),
             should_quit: false,
             tick: 0,
+            theme: *Theme::cached(),
+            git,
+            show_tool_details: true,
+            composer_expanded: false,
+            composer_scroll: 0,
+            queued_followups: 0,
+            steering_count: 0,
+            recent_commands: Vec::new(),
+            search: None,
+            focus_entry: None,
+            turn_started: None,
         };
         app.push_system("Type a prompt, / for commands, @ for files, or ! for shell. Tab completes, Ctrl+X exits.".into());
         app
+    }
+
+    pub fn refresh_git(&mut self) {
+        self.git = git_summary(&self.project_dir);
+    }
+
+    pub fn note_command(&mut self, name: &str) {
+        self.recent_commands.retain(|c| c != name);
+        self.recent_commands.insert(0, name.to_string());
+        self.recent_commands.truncate(5);
     }
 
     pub fn clear_next_actions(&mut self) {
@@ -225,7 +302,7 @@ impl App {
     pub fn toggle_jobs(&mut self) {
         self.jobs_open = !self.jobs_open;
         if self.jobs_open {
-            self.status = "Jobs: ↑/↓ select · k kill · r refresh · Esc close".into();
+            self.status = "Jobs".into();
         } else {
             self.status = "Ready".into();
         }
@@ -243,7 +320,7 @@ impl App {
         }
         self.next_open = true;
         self.next_selected = Some(0);
-        self.status = "Next actions: ↑/↓ select · Enter run · Esc close".into();
+        self.status = "Next action".into();
         true
     }
 
@@ -268,6 +345,12 @@ impl App {
         self.session_picker = None;
         self.scroll_back = 0;
         self.auto_scroll = true;
+        self.search = None;
+        self.focus_entry = None;
+        self.composer_scroll = 0;
+        self.composer_expanded = false;
+        self.context_tokens = 0;
+        self.context_limit = None;
         self.status = "Ready".into();
     }
 
@@ -277,8 +360,12 @@ impl App {
         }
         self.clear_next_actions();
         self.jobs_open = false;
-        self.session_picker = Some(SessionPicker { items, selected: 0 });
-        self.status = "Sessions: ↑/↓ select · Enter resume · Esc close".into();
+        self.session_picker = Some(SessionPicker {
+            items,
+            selected: 0,
+            rename: None,
+        });
+        self.status = "Sessions".into();
     }
 
     pub fn start_connect(&mut self, base_url: String, api_key: String, priority: String) {
@@ -292,7 +379,7 @@ impl App {
         self.suggestions.clear();
         self.show_suggestions = false;
         self.selected = 0;
-        self.status = "Connect: Base URL".into();
+        self.status = "Connect".into();
         self.push_system(
             "Connect provider — enter API URL, API key (optional), and priority (1-1000). Esc cancels."
                 .into(),
@@ -368,7 +455,8 @@ impl App {
             }
         }
         let input = self.input_string();
-        self.suggestions = commands::completions(&self.commands, &input);
+        self.suggestions =
+            commands::completions_ranked(&self.commands, &input, &self.recent_commands);
         self.show_suggestions = !self.suggestions.is_empty();
         self.selected = 0;
     }
@@ -421,13 +509,14 @@ impl App {
             self.scroll_back = 0;
             if cmd.is_empty() {
                 self.shell_mode = true;
-                self.status = "Shell: type a command (Enter run · Esc exit)".into();
+                self.status = "Shell".into();
                 return AppAction::None;
             }
             return AppAction::Shell(cmd);
         }
         self.input.clear();
         self.cursor = 0;
+        self.composer_scroll = 0;
         self.clear_suggestions();
         self.auto_scroll = true;
         self.scroll_back = 0;
@@ -436,6 +525,17 @@ impl App {
         } else {
             AppAction::Submit(text)
         }
+    }
+
+    fn modal_open(&self) -> bool {
+        self.connect.is_some()
+            || self.model_wizard.is_some()
+            || self.question.is_some()
+            || self.permissions.front().is_some()
+            || self.session_picker.is_some()
+            || self.side.is_some()
+            || self.jobs_open
+            || self.next_selected.is_some()
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> AppAction {
@@ -448,13 +548,7 @@ impl App {
             return AppAction::None;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('n') {
-            if self.connect.is_some()
-                || self.model_wizard.is_some()
-                || self.question.is_some()
-                || self.permissions.front().is_some()
-                || self.session_picker.is_some()
-                || self.side.is_some()
-            {
+            if self.modal_open() || self.search.is_some() {
                 return AppAction::None;
             }
             if self.busy {
@@ -463,6 +557,41 @@ impl App {
                 self.push_system("No next actions available.".into());
             }
             return AppAction::None;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('f') {
+            if !self.modal_open() && self.search.is_none() {
+                self.start_search();
+            }
+            return AppAction::None;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('e') {
+            if !self.modal_open() && self.search.is_none() {
+                self.show_tool_details = !self.show_tool_details;
+                if !self.busy {
+                    self.status = if self.show_tool_details {
+                        "Tool details expanded".into()
+                    } else {
+                        "Tool details collapsed".into()
+                    };
+                }
+            }
+            return AppAction::None;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
+            if !self.modal_open() && self.search.is_none() {
+                self.composer_expanded = !self.composer_expanded;
+                self.composer_scroll = 0;
+            }
+            return AppAction::None;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('y') {
+            if !self.modal_open() {
+                self.copy_selected_or_last(false);
+            }
+            return AppAction::None;
+        }
+        if self.search.is_some() {
+            return self.handle_search_key(key);
         }
         if self.connect.is_some() {
             return self.handle_connect_key(key);
@@ -500,6 +629,14 @@ impl App {
                 let text = self.input_string();
                 self.submit_text(text, true)
             }
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.focus_entry = None;
+                self.input.insert(self.cursor, '\n');
+                self.cursor += 1;
+                self.composer_scroll = 0;
+                self.refresh_suggestions();
+                AppAction::None
+            }
             KeyCode::Enter if self.has_active_suggestions() => {
                 self.accept_suggestion(false);
                 let text = self.input_string();
@@ -528,7 +665,7 @@ impl App {
                             self.selected - 1
                         };
                     }
-                } else {
+                } else if !self.move_cursor_vertical(true) {
                     self.scroll_back = self.scroll_back.saturating_add(3);
                     self.auto_scroll = false;
                 }
@@ -540,20 +677,24 @@ impl App {
                     if len > 0 {
                         self.selected = (self.selected + 1) % len;
                     }
-                } else if self.scroll_back > 0 {
-                    self.scroll_back = self.scroll_back.saturating_sub(3);
-                    if self.scroll_back == 0 {
-                        self.auto_scroll = true;
+                } else if !self.move_cursor_vertical(false) {
+                    if self.scroll_back > 0 {
+                        self.scroll_back = self.scroll_back.saturating_sub(3);
+                        if self.scroll_back == 0 {
+                            self.auto_scroll = true;
+                        }
                     }
                 }
                 AppAction::None
             }
             KeyCode::PageUp => {
+                self.focus_entry = None;
                 self.scroll_back = self.scroll_back.saturating_add(12);
                 self.auto_scroll = false;
                 AppAction::None
             }
             KeyCode::PageDown => {
+                self.focus_entry = None;
                 self.scroll_back = self.scroll_back.saturating_sub(12);
                 if self.scroll_back == 0 {
                     self.auto_scroll = true;
@@ -561,7 +702,9 @@ impl App {
                 AppAction::None
             }
             KeyCode::Esc => {
-                if self.shell_mode {
+                if self.focus_entry.take().is_some() {
+                    self.status = "Ready".into();
+                } else if self.shell_mode {
                     self.shell_mode = false;
                     self.input.clear();
                     self.cursor = 0;
@@ -578,18 +721,33 @@ impl App {
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.input.clear();
                 self.cursor = 0;
+                self.composer_scroll = 0;
                 self.refresh_suggestions();
                 AppAction::None
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) && !key.modifiers.contains(KeyModifiers::ALT) => {
+            KeyCode::Char(c @ ('y' | 'c'))
+                if self.focus_entry.is_some()
+                    && self.input.is_empty()
+                    && !self.shell_mode
+                    && !self.has_active_suggestions() =>
+            {
+                self.copy_selected_or_last(c == 'c');
+                AppAction::None
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.focus_entry = None;
                 if c == '!' && self.input.is_empty() && self.cursor == 0 && !self.shell_mode {
                     self.shell_mode = true;
                     self.clear_suggestions();
-                    self.status = "Shell: type a command (Enter run · Esc exit)".into();
+                    self.status = "Shell".into();
                     return AppAction::None;
                 }
                 self.input.insert(self.cursor, c);
                 self.cursor += 1;
+                self.composer_scroll = 0;
                 self.refresh_suggestions();
                 AppAction::None
             }
@@ -597,6 +755,7 @@ impl App {
                 if self.cursor > 0 {
                     self.cursor -= 1;
                     self.input.remove(self.cursor);
+                    self.composer_scroll = 0;
                     self.refresh_suggestions();
                 }
                 AppAction::None
@@ -630,6 +789,232 @@ impl App {
         }
     }
 
+    pub fn start_search(&mut self) {
+        self.focus_entry = None;
+        self.search = Some(SearchState {
+            query: Vec::new(),
+            cursor: 0,
+            matches: Vec::new(),
+            current: 0,
+        });
+        self.status = "Find".into();
+    }
+
+    fn update_search_matches(&mut self) {
+        let Some(state) = self.search.as_ref() else {
+            return;
+        };
+        let q: String = state.query.iter().collect::<String>().to_lowercase();
+        if q.trim().is_empty() {
+            if let Some(s) = self.search.as_mut() {
+                s.matches.clear();
+                s.current = 0;
+            }
+            self.focus_entry = None;
+            return;
+        }
+        let matches: Vec<usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.kind != EntryKind::System)
+            .filter(|(_, e)| {
+                e.text.to_lowercase().contains(&q)
+                    || e.detail
+                        .as_deref()
+                        .map(|d| d.to_lowercase().contains(&q))
+                        .unwrap_or(false)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let first = matches.first().copied();
+        if let Some(s) = self.search.as_mut() {
+            s.matches = matches;
+            s.current = 0;
+        }
+        self.focus_entry = first;
+    }
+
+    fn handle_search_key(&mut self, key: KeyEvent) -> AppAction {
+        match key.code {
+            KeyCode::Esc => {
+                self.search = None;
+                self.focus_entry = None;
+                self.status = "Ready".into();
+            }
+            KeyCode::Enter => {
+                let selected = self.search.as_ref().and_then(|s| {
+                    s.matches
+                        .get(s.current)
+                        .copied()
+                        .or_else(|| s.matches.first().copied())
+                });
+                self.focus_entry = selected;
+                self.search = None;
+                self.status = if selected.is_some() {
+                    "Selected · y copy · c code · Esc clear".into()
+                } else {
+                    "No matches".into()
+                };
+            }
+            KeyCode::Up | KeyCode::Down => {
+                let up = key.code == KeyCode::Up;
+                let mut focus = None;
+                if let Some(s) = self.search.as_mut() {
+                    let len = s.matches.len();
+                    if len > 0 {
+                        s.current = if up {
+                            if s.current == 0 {
+                                len - 1
+                            } else {
+                                s.current - 1
+                            }
+                        } else {
+                            (s.current + 1) % len
+                        };
+                        focus = s.matches.get(s.current).copied();
+                    }
+                }
+                if focus.is_some() {
+                    self.focus_entry = focus;
+                }
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some(s) = self.search.as_mut() {
+                    s.query.clear();
+                    s.cursor = 0;
+                }
+                self.update_search_matches();
+            }
+            KeyCode::Left => {
+                if let Some(s) = self.search.as_mut() {
+                    s.cursor = s.cursor.saturating_sub(1);
+                }
+            }
+            KeyCode::Right => {
+                if let Some(s) = self.search.as_mut() {
+                    if s.cursor < s.query.len() {
+                        s.cursor += 1;
+                    }
+                }
+            }
+            KeyCode::Home => {
+                if let Some(s) = self.search.as_mut() {
+                    s.cursor = 0;
+                }
+            }
+            KeyCode::End => {
+                if let Some(s) = self.search.as_mut() {
+                    s.cursor = s.query.len();
+                }
+            }
+            KeyCode::Backspace => {
+                if let Some(s) = self.search.as_mut() {
+                    if s.cursor > 0 {
+                        s.cursor -= 1;
+                        s.query.remove(s.cursor);
+                    }
+                }
+                self.update_search_matches();
+            }
+            KeyCode::Delete => {
+                if let Some(s) = self.search.as_mut() {
+                    if s.cursor < s.query.len() {
+                        s.query.remove(s.cursor);
+                    }
+                }
+                self.update_search_matches();
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                if let Some(s) = self.search.as_mut() {
+                    s.query.insert(s.cursor, c);
+                    s.cursor += 1;
+                }
+                self.update_search_matches();
+            }
+            _ => {}
+        }
+        AppAction::None
+    }
+
+    fn copy_selected_or_last(&mut self, copy_code: bool) {
+        let idx = self.focus_entry.or_else(|| {
+            self.entries
+                .iter()
+                .rposition(|e| matches!(e.kind, EntryKind::Assistant | EntryKind::User))
+        });
+        let Some(entry) = idx.and_then(|i| self.entries.get(i)) else {
+            self.push_system("Nothing to copy.".into());
+            return;
+        };
+        let mut text = entry.text.clone();
+        if entry.kind == EntryKind::Tool {
+            if let Some(detail) = entry.detail.as_deref() {
+                text.push('\n');
+                text.push_str(detail);
+            }
+        }
+        let mut label = "message";
+        if copy_code {
+            if let Some(code) = extract_code_block(&text) {
+                text = code;
+                label = "code block";
+            }
+        }
+        if copy_to_clipboard(&text) {
+            self.status = format!("Copied {label}");
+        } else {
+            self.push_system("No clipboard tool found (wl-copy, xclip, or xsel).".into());
+        }
+        self.focus_entry = None;
+    }
+
+    fn move_cursor_vertical(&mut self, up: bool) -> bool {
+        if !self.input.contains(&'\n') {
+            return false;
+        }
+        let cursor = self.cursor;
+        let line_start = self.input[..cursor]
+            .iter()
+            .rposition(|c| *c == '\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let col = cursor - line_start;
+        if up {
+            if line_start == 0 {
+                return false;
+            }
+            let prev_end = line_start - 1;
+            let prev_start = self.input[..prev_end]
+                .iter()
+                .rposition(|c| *c == '\n')
+                .map(|i| i + 1)
+                .unwrap_or(0);
+            let prev_len = prev_end - prev_start;
+            self.cursor = prev_start + col.min(prev_len);
+        } else {
+            let line_end = self.input[cursor..]
+                .iter()
+                .position(|c| *c == '\n')
+                .map(|i| cursor + i)
+                .unwrap_or(self.input.len());
+            if line_end >= self.input.len() {
+                return false;
+            }
+            let next_start = line_end + 1;
+            let next_len = self.input[next_start..]
+                .iter()
+                .position(|c| *c == '\n')
+                .unwrap_or(self.input.len() - next_start);
+            self.cursor = next_start + col.min(next_len);
+        }
+        self.composer_scroll = 0;
+        true
+    }
+
     pub fn enqueue_question(&mut self, prompt: QuestionPrompt) {
         if self.question.is_none() {
             self.start_question(prompt);
@@ -648,7 +1033,7 @@ impl App {
             custom_input: Vec::new(),
             custom_cursor: 0,
         });
-        self.status = "Question waiting for answer".into();
+        self.status = "Question".into();
     }
 
     fn complete_question(&mut self, answer: Option<QuestionAnswer>) {
@@ -743,7 +1128,11 @@ impl App {
             }
         } else {
             let option_count = state.prompt.request.options.len()
-                + if state.prompt.request.allow_custom { 1 } else { 0 };
+                + if state.prompt.request.allow_custom {
+                    1
+                } else {
+                    0
+                };
             match key.code {
                 KeyCode::Esc => {
                     self.complete_question(None);
@@ -815,6 +1204,72 @@ impl App {
     }
 
     fn handle_session_picker_key(&mut self, key: KeyEvent) -> AppAction {
+        if let Some(picker) = self.session_picker.as_mut() {
+            if let Some(rename) = picker.rename.as_mut() {
+                match key.code {
+                    KeyCode::Esc => {
+                        picker.rename = None;
+                        self.status = "Sessions".into();
+                    }
+                    KeyCode::Enter => {
+                        let name: String = rename.input.iter().collect();
+                        let name = name.trim().to_string();
+                        let idx = picker.selected;
+                        let path = picker.items.get(idx).map(|i| i.path.clone());
+                        if name.is_empty() || path.is_none() {
+                            picker.rename = None;
+                            self.status = "Sessions".into();
+                        } else if let Some(path) = path {
+                            match sessions::rename_session(&path, &name) {
+                                Ok(()) => {
+                                    if let Some(item) = picker.items.get_mut(idx) {
+                                        item.title = name.chars().take(80).collect();
+                                    }
+                                    picker.rename = None;
+                                    self.status = "Renamed session".into();
+                                }
+                                Err(e) => {
+                                    self.status = format!("Rename failed: {e}");
+                                    picker.rename = None;
+                                }
+                            }
+                        }
+                    }
+                    KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        rename.input.clear();
+                        rename.cursor = 0;
+                    }
+                    KeyCode::Char(c)
+                        if !key.modifiers.contains(KeyModifiers::CONTROL)
+                            && !key.modifiers.contains(KeyModifiers::ALT) =>
+                    {
+                        rename.input.insert(rename.cursor, c);
+                        rename.cursor += 1;
+                    }
+                    KeyCode::Backspace => {
+                        if rename.cursor > 0 {
+                            rename.cursor -= 1;
+                            rename.input.remove(rename.cursor);
+                        }
+                    }
+                    KeyCode::Delete => {
+                        if rename.cursor < rename.input.len() {
+                            rename.input.remove(rename.cursor);
+                        }
+                    }
+                    KeyCode::Left => rename.cursor = rename.cursor.saturating_sub(1),
+                    KeyCode::Right => {
+                        if rename.cursor < rename.input.len() {
+                            rename.cursor += 1;
+                        }
+                    }
+                    KeyCode::Home => rename.cursor = 0,
+                    KeyCode::End => rename.cursor = rename.input.len(),
+                    _ => {}
+                }
+                return AppAction::None;
+            }
+        }
         let Some(picker) = self.session_picker.as_mut() else {
             return AppAction::None;
         };
@@ -861,6 +1316,39 @@ impl App {
                 }
                 AppAction::None
             }
+            KeyCode::Char('r') => {
+                if let Some(item) = picker.items.get(picker.selected) {
+                    let initial: Vec<char> = item.title.chars().collect();
+                    let cursor = initial.len();
+                    picker.rename = Some(RenameState {
+                        input: initial,
+                        cursor,
+                    });
+                    self.status = "Rename session".into();
+                }
+                AppAction::None
+            }
+            KeyCode::Char('d') | KeyCode::Delete => {
+                let Some(item) = picker.items.get(picker.selected).cloned() else {
+                    return AppAction::None;
+                };
+                match sessions::delete_session(&item.path) {
+                    Ok(()) => {
+                        picker.items.remove(picker.selected);
+                        if picker.items.is_empty() {
+                            self.session_picker = None;
+                            self.status = "Ready".into();
+                        } else if picker.selected >= picker.items.len() {
+                            picker.selected = picker.items.len() - 1;
+                        }
+                        self.status = format!("Deleted session: {}", item.title);
+                    }
+                    Err(e) => {
+                        self.push_system(e);
+                    }
+                }
+                AppAction::None
+            }
             KeyCode::Char(c @ '1'..='9') => {
                 let idx = (c as u8 - b'1') as usize;
                 if idx < len {
@@ -889,7 +1377,11 @@ impl App {
             }
             KeyCode::Up => {
                 if !self.jobs.is_empty() {
-                    self.jobs_selected = if self.jobs_selected == 0 { self.jobs.len() - 1 } else { self.jobs_selected - 1 };
+                    self.jobs_selected = if self.jobs_selected == 0 {
+                        self.jobs.len() - 1
+                    } else {
+                        self.jobs_selected - 1
+                    };
                 }
                 AppAction::None
             }
@@ -971,7 +1463,9 @@ impl App {
     }
 
     pub fn apply_side_event(&mut self, ev: SideEvent) {
-        let Some(side) = self.side.as_mut() else { return };
+        let Some(side) = self.side.as_mut() else {
+            return;
+        };
         match ev {
             SideEvent::Delta { id, text } if id == side.id => side.answer.push_str(&text),
             SideEvent::Error { id, message } if id == side.id => {
@@ -981,7 +1475,7 @@ impl App {
             SideEvent::Done { id } if id == side.id => {
                 side.loading = false;
                 if !self.busy {
-                    self.status = "Side question ready — Esc close".into();
+                    self.status = "Side question ready".into();
                 }
             }
             _ => {}
@@ -1071,7 +1565,7 @@ impl App {
                         })
                         .unwrap_or_default();
                     self.set_input_text(api_key);
-                    self.status = "Connect: API key".into();
+                    self.status = "Connect".into();
                     AppAction::None
                 }
                 ConnectStep::ApiKey => {
@@ -1086,7 +1580,7 @@ impl App {
                         })
                         .unwrap_or_default();
                     self.set_input_text(priority);
-                    self.status = "Connect: Priority (1-1000)".into();
+                    self.status = "Connect".into();
                     AppAction::None
                 }
                 ConnectStep::Priority => {
@@ -1166,24 +1660,60 @@ impl App {
     }
 
     fn handle_permission_key(&mut self, key: KeyEvent) -> AppAction {
-        let approve = match key.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => Some(true),
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => Some(false),
+        let decision = match key.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                Some(PermissionDecision::Allow)
+            }
+            KeyCode::Char('a') | KeyCode::Char('A') => Some(PermissionDecision::Always),
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                Some(PermissionDecision::Deny)
+            }
             _ => None,
         };
-        if let Some(yes) = approve {
+        if let Some(decision) = decision {
             if let Some(p) = self.permissions.pop_front() {
-                let _ = p.respond.send(yes);
+                let _ = p.respond.send(decision);
             }
         }
         AppAction::None
     }
 
     pub fn handle_paste(&mut self, text: &str) {
-        if self.side.is_some() || self.session_picker.is_some() {
+        if self.side.is_some() {
             return;
         }
-        let cleaned = text.replace(['\r', '\n'], " ");
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        if let Some(search) = self.search.as_mut() {
+            let flat: String = normalized
+                .chars()
+                .map(|c| if c == '\n' { ' ' } else { c })
+                .collect();
+            for c in flat.chars() {
+                search.query.insert(search.cursor, c);
+                search.cursor += 1;
+            }
+            self.update_search_matches();
+            return;
+        }
+        if let Some(picker) = self.session_picker.as_mut() {
+            if let Some(rename) = picker.rename.as_mut() {
+                let flat: String = normalized
+                    .chars()
+                    .map(|c| if c == '\n' { ' ' } else { c })
+                    .collect();
+                for c in flat.chars() {
+                    rename.input.insert(rename.cursor, c);
+                    rename.cursor += 1;
+                }
+            }
+            return;
+        }
+        let single_line = self.connect.is_some() || self.model_wizard.is_some();
+        let cleaned = if single_line {
+            normalized.replace('\n', " ")
+        } else {
+            normalized
+        };
         if let Some(state) = self.question.as_mut() {
             if state.custom_mode {
                 for c in cleaned.chars() {
@@ -1193,33 +1723,23 @@ impl App {
                 return;
             }
         }
+        self.focus_entry = None;
         for c in cleaned.chars() {
             self.input.insert(self.cursor, c);
             self.cursor += 1;
         }
+        self.composer_scroll = 0;
         if self.connect.is_none() && self.model_wizard.is_none() {
             self.refresh_suggestions();
         }
     }
 
     pub fn push_user(&mut self, text: impl Into<String>) {
-        self.entries.push(Entry {
-            kind: EntryKind::User,
-            text: text.into(),
-            tool_id: None,
-            status: None,
-            detail: None,
-        });
+        self.entries.push(Entry::new(EntryKind::User, text));
     }
 
     pub fn push_assistant(&mut self, text: impl Into<String>) {
-        self.entries.push(Entry {
-            kind: EntryKind::Assistant,
-            text: text.into(),
-            tool_id: None,
-            status: None,
-            detail: None,
-        });
+        self.entries.push(Entry::new(EntryKind::Assistant, text));
     }
 
     pub fn assistant_delta(&mut self, delta: &str) {
@@ -1233,17 +1753,32 @@ impl App {
         }
     }
 
+    #[allow(dead_code)]
     pub fn push_tool_start(&mut self, id: String, name: String) {
-        self.entries.push(Entry {
-            kind: EntryKind::Tool,
-            text: name,
-            tool_id: Some(id),
-            status: Some("running".into()),
-            detail: None,
-        });
+        self.push_tool_call(id, name, None);
     }
 
+    pub fn push_tool_call(&mut self, id: String, name: String, detail: Option<String>) {
+        let mut entry = Entry::new(EntryKind::Tool, name);
+        entry.tool_id = Some(id);
+        entry.status = Some("running".into());
+        entry.detail = detail;
+        entry.started_at = Some(Instant::now());
+        self.entries.push(entry);
+    }
+
+    #[allow(dead_code)]
     pub fn push_tool_end(&mut self, id: &str, name: &str, is_error: bool) {
+        self.push_tool_end_with_content(id, name, is_error, None);
+    }
+
+    pub fn push_tool_end_with_content(
+        &mut self,
+        id: &str,
+        name: &str,
+        is_error: bool,
+        content: Option<&str>,
+    ) {
         let status = if is_error { "error" } else { "ok" };
         if let Some(e) = self
             .entries
@@ -1252,46 +1787,98 @@ impl App {
             .find(|e| e.kind == EntryKind::Tool && e.tool_id.as_deref() == Some(id))
         {
             e.status = Some(status.into());
+            if let Some(started) = e.started_at {
+                e.duration_ms = Some(started.elapsed().as_millis() as u64);
+            }
+            if is_error {
+                if let Some(detail) =
+                    content.and_then(|c| crate::tui::tool_summary::result_detail(name, c, true))
+                {
+                    e.detail = Some(detail);
+                }
+            }
             return;
         }
-        self.entries.push(Entry {
-            kind: EntryKind::Tool,
-            text: name.into(),
-            tool_id: Some(id.into()),
-            status: Some(status.into()),
-            detail: None,
-        });
+        let mut entry = Entry::new(EntryKind::Tool, name);
+        entry.tool_id = Some(id.into());
+        entry.status = Some(status.into());
+        entry.detail =
+            content.and_then(|c| crate::tui::tool_summary::result_detail(name, c, is_error));
+        entry.started_at = Some(Instant::now());
+        entry.duration_ms = Some(0);
+        self.entries.push(entry);
     }
 
     pub fn push_system(&mut self, text: String) {
-        self.entries.push(Entry {
-            kind: EntryKind::System,
-            text,
-            tool_id: None,
-            status: None,
-            detail: None,
-        });
+        self.entries.push(Entry::new(EntryKind::System, text));
     }
 
     pub fn push_error(&mut self, text: String) {
-        self.entries.push(Entry {
-            kind: EntryKind::Error,
-            text,
-            tool_id: None,
-            status: None,
-            detail: None,
-        });
+        self.entries.push(Entry::new(EntryKind::Error, text));
     }
 
     pub fn clear_transcript(&mut self) {
         self.entries.clear();
         self.scroll_back = 0;
         self.auto_scroll = true;
+        self.search = None;
+        self.focus_entry = None;
     }
 
     pub fn enqueue_permission(&mut self, p: PermissionPrompt) {
         self.permissions.push_back(p);
     }
+}
+
+fn git_summary(project: &std::path::Path) -> Option<String> {
+    let branch = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !branch.status.success() {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&branch.stdout).trim().to_string();
+    if name.is_empty() || name == "HEAD" {
+        return None;
+    }
+    let dirty = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["status", "--porcelain"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().count())
+        .unwrap_or(0);
+    Some(if dirty > 0 {
+        format!("{name} ●{dirty}")
+    } else {
+        name
+    })
+}
+
+/// First fenced code block in markdown, without the fence lines.
+fn extract_code_block(text: &str) -> Option<String> {
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        if line.trim_start().starts_with("```") {
+            let mut body = Vec::new();
+            for inner in lines.by_ref() {
+                if inner.trim_start().starts_with("```") {
+                    if !body.is_empty() {
+                        return Some(body.join("\n"));
+                    }
+                    break;
+                }
+                body.push(inner);
+            }
+        }
+    }
+    None
 }
 
 fn copy_to_clipboard(text: &str) -> bool {

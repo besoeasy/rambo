@@ -5,51 +5,65 @@ mod chrome;
 mod markdown;
 mod overlays;
 mod panels;
-mod theme;
+pub mod theme;
 mod transcript;
 
 use crate::tui::app::App;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
-use theme::Theme;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
-    let theme = Theme::detect();
+    let theme = app.theme;
+    let max_popup = (area.height / 3).clamp(4, 10);
     let suggest_h = if app.show_suggestions && !app.suggestions.is_empty() {
-        (app.suggestions.len().min(8) as u16) + 2
+        ((app.suggestions.len().min(8) as u16) + 2).min(max_popup)
     } else {
         0
     };
     let file_h = if app.show_file_suggestions && !app.file_suggestions.is_empty() {
-        (app.file_suggestions.len().min(8) as u16) + 2
+        ((app.file_suggestions.len().min(8) as u16) + 2).min(max_popup)
     } else {
         0
     };
     let wizard_h = app
         .model_wizard
         .as_ref()
-        .map(|w| w.popup_height())
+        .map(|w| w.popup_height().min(max_popup))
         .unwrap_or(0);
     let popup_h = suggest_h.max(file_h).max(wizard_h);
-    let show_next = app.next_open
-        && !app.next_actions.is_empty()
+    let has_next = !app.next_actions.is_empty()
         && app.connect.is_none()
         && app.model_wizard.is_none()
         && app.question.is_none();
-    let next_h = if show_next { 4 } else { 0 };
-    let jobs_h = if app.jobs_open {
-        (app.jobs.len().min(6) as u16 + 2).max(4)
+    let next_h = if has_next {
+        if app.next_selected.is_some() {
+            4.min(area.height)
+        } else if area.height >= 24 {
+            1
+        } else {
+            0
+        }
     } else {
         0
     };
+    let jobs_h = if app.jobs_open {
+        ((app.jobs.len().min(6) as u16 + 2).max(4)).min(max_popup)
+    } else {
+        0
+    };
+    let search_h = if app.search.is_some() { 3 } else { 0 };
+    let reserved = 2 + popup_h + next_h + jobs_h + search_h;
+    let max_composer = area.height.saturating_sub(reserved).max(1);
+    let composer_h = chrome::composer_height(app, area.width, area.height).min(max_composer);
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(popup_h),
         Constraint::Length(next_h),
         Constraint::Length(jobs_h),
-        Constraint::Length(3),
+        Constraint::Length(search_h),
+        Constraint::Length(composer_h),
         Constraint::Length(1),
     ])
     .split(area);
@@ -71,8 +85,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if jobs_h > 0 {
         panels::draw_jobs(frame, chunks[4], app, &theme);
     }
-    chrome::draw_composer(frame, chunks[5], app, &theme);
-    chrome::draw_footer(frame, chunks[6], app, &theme);
+    if search_h > 0 {
+        panels::draw_search(frame, chunks[5], app, &theme);
+    }
+    chrome::draw_composer(frame, chunks[6], app, &theme);
+    chrome::draw_footer(frame, chunks[7], app, &theme);
     if let Some(picker) = &app.session_picker {
         overlays::draw_session_picker(frame, area, app, picker, &theme);
     }
@@ -171,9 +188,41 @@ mod tests {
     }
 
     #[test]
+    fn renders_compact_next_actions_and_attachment_chip() {
+        let mut app = sample_app();
+        app.next_actions = vec!["Run tests".into(), "Review diff".into()];
+        app.next_selected = None;
+        app.input = "@src/lib.rs fix it".chars().collect();
+        app.cursor = app.input.len();
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let text = screen(&terminal);
+        assert!(text.contains("Next:"));
+        assert!(text.contains("Ctrl+N"));
+        assert!(text.contains("1 file"));
+        assert!(text.contains("BUILD"));
+    }
+
+    #[test]
+    fn renders_search_bar_and_theme_selector() {
+        let mut app = sample_app();
+        app.start_search();
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let text = screen(&terminal);
+        assert!(text.contains("Find"));
+    }
+
+    #[test]
     fn renders_tiny_and_narrow_terminals_without_panicking() {
         for (w, h) in [(1, 1), (8, 5), (20, 8), (40, 12)] {
             let mut app = sample_app();
+            for c in "hello\nworld".chars() {
+                app.input.insert(app.cursor, c);
+                app.cursor += 1;
+            }
             app.side = Some(crate::tui::app::SideQuestion {
                 id: 1,
                 question: "why?".into(),
