@@ -12,6 +12,7 @@ pub struct CommandItem {
 pub fn build_commands(prompts: &[PromptCommand]) -> Vec<CommandItem> {
     let mut items = vec![
         cmd("help", "Show available commands"),
+        cmd("version", "Show Rambo version"),
         cmd("connect", "Configure an LLM provider"),
         cmd("model", "Choose smart/balanced/small models"),
         cmd("next", "Show or run a suggested next action (Ctrl+N)"),
@@ -59,7 +60,7 @@ fn cmd(name: &str, description: &str) -> CommandItem {
 fn is_builtin(name: &str) -> bool {
     matches!(
         name,
-        "help" | "connect" | "model" | "next" | "btw" | "side" | "undo" | "redo" | "build"
+        "help" | "version" | "connect" | "model" | "next" | "btw" | "side" | "undo" | "redo" | "build"
             | "plan" | "new" | "sessions" | "resume" | "jobs" | "clear" | "exit" | "quit"
     )
 }

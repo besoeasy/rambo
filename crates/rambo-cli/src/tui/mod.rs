@@ -414,6 +414,10 @@ async fn handle_submit(
                 push_help(app);
                 return;
             }
+            "version" => {
+                app.push_system(format!("Rambo {}", crate::VERSION));
+                return;
+            }
             "connect" => {
                 if app.busy {
                     app.push_system("Wait for the current turn before connecting a provider.".into());

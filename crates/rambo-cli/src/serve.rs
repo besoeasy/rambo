@@ -163,7 +163,9 @@ fn mode_instruction(mode: Option<&str>) -> &'static str {
     }
 }
 
-async fn health() -> Json<serde_json::Value> { Json(serde_json::json!({"ok":true,"name":"rambo"})) }
+async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({"ok": true, "name": "rambo", "version": crate::VERSION}))
+}
 
 async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
     auth(&headers, &state)?;

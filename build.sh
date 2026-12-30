@@ -42,7 +42,33 @@ if [ -n "$TARGET" ]; then
   BIN_DIR="target/$TARGET/$MODE"
 fi
 
-echo "== Building rambo ($MODE) $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+# Version scheme: X.YYMM.Z
+#   X    = manual major (MAJOR env, default 1)
+#   YYMM = UTC year/month (e.g. 2026-12 -> 2612)
+#   Z    = UTC minutes since the start of the month
+if [ -z "${RAMBO_VERSION:-}" ]; then
+  MAJOR="${MAJOR:-1}"
+  if ! [[ "$MAJOR" =~ ^[0-9]+$ ]]; then
+    echo "build.sh: MAJOR must be numeric: $MAJOR" >&2
+    exit 2
+  fi
+  read -r year month day hour minute <<< "$(date -u '+%y %m %d %H %M')"
+  year=$((10#$year))
+  month=$((10#$month))
+  day=$((10#$day))
+  hour=$((10#$hour))
+  minute=$((10#$minute))
+  yymm=$((year * 100 + month))
+  z=$(((day - 1) * 1440 + hour * 60 + minute))
+  RAMBO_VERSION="${MAJOR}.${yymm}.${z}"
+fi
+if ! [[ "$RAMBO_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "build.sh: invalid RAMBO_VERSION: $RAMBO_VERSION" >&2
+  exit 2
+fi
+export RAMBO_VERSION
+
+echo "== Building rambo $RAMBO_VERSION ($MODE) $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 cargo "${ARGS[@]}"
 
 BIN="$ROOT/$BIN_DIR/rambo"

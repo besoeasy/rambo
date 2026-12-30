@@ -7,7 +7,10 @@ Linux AI agent (CLI + local API). Uses OpenAI-compatible providers, tool-calling
 ```bash
 ./build.sh            # release -> target/release/rambo
 ./build.sh --debug    # debug   -> target/debug/rambo
+./target/release/rambo --version
 ```
+
+Versions use the `X.YYMM.Z` format: `X` is the manual major (`MAJOR`, default `1`), `YYMM` is the UTC year/month, and `Z` is UTC minutes since the start of the month. `./build.sh` stamps each build with the current version; set `RAMBO_VERSION` to override it. `GET /health` also reports the same version.
 
 ## CLI
 

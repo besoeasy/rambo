@@ -13,8 +13,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+pub(crate) const VERSION: &str = env!("RAMBO_VERSION");
+
 #[derive(Parser)]
-#[command(name = "rambo", version, about = "Rambo: Linux AI agent CLI + local API")]
+#[command(
+    name = "rambo",
+    version = crate::VERSION,
+    about = "Rambo: Linux AI agent CLI + local API"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
