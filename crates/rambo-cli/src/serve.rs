@@ -1,6 +1,6 @@
 use axum::{extract::{Path as AxPath, Query, State}, http::{HeaderMap, StatusCode}, response::sse::{Event, Sse}, routing::{get, post}, Json, Router};
 use futures_util::stream::Stream;
-use rambo_agent::{Agent, AgentEvent, Tool, ToolContext, ToolResult};
+use rambo_agent::{Agent, AgentEvent, QuestionAnswer, QuestionProvider, QuestionRequest, Tool, ToolContext, ToolResult};
 use rambo_ai::{FallbackProvider, OpenAiProvider, Provider};
 use rambo_host::permissions::{classify_tool, decide, Decision, PermissionRule};
 use rambo_host::{Host, Paths, Settings, TrustStore, default_project, ensure_project};
@@ -20,6 +20,7 @@ struct RunHandle {
     followup_tx: mpsc::UnboundedSender<String>,
     task: tokio::task::AbortHandle,
     pending_permissions: Arc<Mutex<HashMap<String, oneshot::Sender<Decision>>>>,
+    pending_questions: Arc<Mutex<HashMap<String, oneshot::Sender<Option<QuestionAnswer>>>>>,
 }
 
 #[derive(Deserialize)] struct SessionsQuery { project: Option<String>, session: Option<String> }
@@ -28,6 +29,16 @@ struct RunHandle {
 #[derive(Deserialize)] struct PromptReq { project: Option<String>, session: Option<String>, prompt: String, yes: Option<bool>, mode: Option<String> }
 #[derive(Deserialize)] struct SteerReq { text: String }
 #[derive(Deserialize)] struct PermAnswerReq { decision: String }
+#[derive(Deserialize)] struct QuestionAnswerReq {
+    #[serde(default)]
+    selected: Vec<String>,
+    #[serde(default)]
+    custom: Option<String>,
+    #[serde(default)]
+    answer: Option<String>,
+    #[serde(default)]
+    cancelled: Option<bool>,
+}
 #[derive(Deserialize)] struct ConfigReq { model: Option<String>, base_url: Option<String>, api_key: Option<String>, auto_approve: Option<bool> }
 #[derive(Serialize)] struct ApiErr { error: String }
 
@@ -103,6 +114,45 @@ impl Tool for ApiPermTool {
 
 fn wrap_tools(tools: Vec<Arc<dyn Tool>>, rules: Vec<PermissionRule>, yes: bool, pending: Arc<Mutex<HashMap<String, oneshot::Sender<Decision>>>>, events: mpsc::UnboundedSender<String>, run_id: String) -> Vec<Arc<dyn Tool>> {
     tools.into_iter().map(|t| Arc::new(ApiPermTool { inner: t, rules: rules.clone(), yes, pending: pending.clone(), events: events.clone(), run_id: run_id.clone() }) as Arc<dyn Tool>).collect()
+}
+
+struct ApiQuestionProvider {
+    run_id: String,
+    pending: Arc<Mutex<HashMap<String, oneshot::Sender<Option<QuestionAnswer>>>>>,
+    events: mpsc::UnboundedSender<String>,
+}
+
+#[async_trait::async_trait]
+impl QuestionProvider for ApiQuestionProvider {
+    async fn ask(&self, request: QuestionRequest) -> Option<QuestionAnswer> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id.clone(), tx);
+        let options: Vec<serde_json::Value> = request
+            .options
+            .iter()
+            .map(|o| serde_json::json!({"label": o.label, "description": o.description}))
+            .collect();
+        let _ = self.events.send(
+            serde_json::json!({
+                "type": "question_request",
+                "run_id": self.run_id,
+                "id": id,
+                "header": request.header,
+                "question": request.question,
+                "options": options,
+                "multiple": request.multiple,
+                "allow_custom": request.allow_custom
+            })
+            .to_string(),
+        );
+        let answer = match tokio::time::timeout(tokio::time::Duration::from_secs(600), rx).await {
+            Ok(Ok(a)) => a,
+            _ => None,
+        };
+        self.pending.lock().unwrap().remove(&id);
+        answer
+    }
 }
 
 fn mode_instruction(mode: Option<&str>) -> &'static str {
@@ -194,6 +244,41 @@ async fn answer_permission(State(state): State<AppState>, headers: HeaderMap, Ax
     Ok(Json(serde_json::json!({"ok":true})))
 }
 
+async fn answer_question(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxPath((run_id, question_id)): AxPath<(String, String)>,
+    Json(req): Json<QuestionAnswerReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    auth(&headers, &state)?;
+    let tx = {
+        let runs = state.runs.lock().unwrap();
+        let run = runs
+            .get(&run_id)
+            .ok_or_else(|| err(StatusCode::NOT_FOUND, "run not found"))?;
+        run.pending_questions
+            .lock()
+            .unwrap()
+            .remove(&question_id)
+            .ok_or_else(|| err(StatusCode::NOT_FOUND, "question not found"))?
+    };
+    let answer = if req.cancelled.unwrap_or(false) {
+        None
+    } else {
+        let custom = req
+            .custom
+            .or(req.answer)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        Some(QuestionAnswer {
+            selected: req.selected,
+            custom,
+        })
+    };
+    let _ = tx.send(answer);
+    Ok(Json(serde_json::json!({"ok": true})))
+}
+
 async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req): Json<PromptReq>) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, (StatusCode, Json<ApiErr>)> {
     auth(&headers, &state)?;
     let project = resolve_project(req.project);
@@ -207,11 +292,15 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
     let (followup_tx, followup_rx) = mpsc::unbounded_channel::<String>();
     let pending = Arc::new(Mutex::new(HashMap::new()));
     let pending_for_task = pending.clone();
+    let pending_questions = Arc::new(Mutex::new(HashMap::new()));
+    let pending_questions_for_task = pending_questions.clone();
+    let pending_questions_handle = pending_questions.clone();
     let runs = state.runs.clone();
     let run_id2 = run_id.clone();
     let _ = tx.send(serde_json::json!({"type":"run_started","run_id":run_id,"project":project}).to_string());
     let task = tokio::spawn(async move {
         let pending = pending_for_task;
+        let pending_questions = pending_questions_for_task;
         let mut host = load_host(&project).await;
         if !host.settings.has_provider() {
             let _ = tx.send(serde_json::json!({"type":"error","error":"No provider configured. Run /connect in the Rambo TUI to set one."}).to_string());
@@ -226,6 +315,11 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
             return;
         }
         host.tools = wrap_tools(host.tools.clone(), host.settings.permissions.clone(), yes || host.settings.auto_approve, pending.clone(), tx.clone(), run_id2.clone());
+        host.ctx.question = Some(Arc::new(ApiQuestionProvider {
+            run_id: run_id2.clone(),
+            pending: pending_questions,
+            events: tx.clone(),
+        }));
         let mut sess = open_or_create(&project, &host.paths, session_path);
         let provider = provider_from_settings(&host);
         let model = model_from_settings(&host);
@@ -264,7 +358,13 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
         let _ = tx.send(serde_json::json!({"type":"session_saved","session":sess.path.map(|p| p.display().to_string())}).to_string());
         runs.lock().unwrap().remove(&run_id2);
     });
-    state.runs.lock().unwrap().insert(run_id.clone(), RunHandle { steer_tx, followup_tx, task: task.abort_handle(), pending_permissions: pending.clone() });
+    state.runs.lock().unwrap().insert(run_id.clone(), RunHandle {
+        steer_tx,
+        followup_tx,
+        task: task.abort_handle(),
+        pending_permissions: pending.clone(),
+        pending_questions: pending_questions_handle,
+    });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|msg| (Ok::<_, Infallible>(Event::default().data(msg)), rx)) });
     Ok(Sse::new(stream))
 }
@@ -279,10 +379,11 @@ pub async fn serve(addr: String) {
         .route("/sessions/messages", get(get_session_messages))
         .route("/sessions/fork", post(fork_session_api))
         .route("/sessions/prompt", post(prompt_api))
-        .route("/runs/:id/cancel", post(cancel_run))
-        .route("/runs/:id/steer", post(steer_run))
-        .route("/runs/:id/followup", post(followup_run))
-        .route("/runs/:run_id/permissions/:perm_id/answer", post(answer_permission))
+        .route("/runs/{id}/cancel", post(cancel_run))
+        .route("/runs/{id}/steer", post(steer_run))
+        .route("/runs/{id}/followup", post(followup_run))
+        .route("/runs/{run_id}/permissions/{perm_id}/answer", post(answer_permission))
+        .route("/runs/{run_id}/questions/{question_id}/answer", post(answer_question))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind");
     eprintln!("rambo serve listening on http://{addr}");

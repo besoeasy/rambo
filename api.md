@@ -54,6 +54,11 @@ Returns `text/event-stream`.
 - `POST /runs/{run_id}/steer` body `{ "text": "..." }`
 - `POST /runs/{run_id}/followup` body `{ "text": "..." }`
 - `POST /runs/{run_id}/permissions/{perm_id}/answer` body `{ "decision": "allow" }` (`allow|always|yes|deny`)
+- `POST /runs/{run_id}/questions/{question_id}/answer` body:
+```json
+{ "selected": ["Blue"] }
+```
+  or custom `{ "custom": "Other answer" }`, or cancel `{ "cancelled": true }`. `selected` may be multiple labels; `answer` is accepted as an alias for `custom`.
 
 ## SSE events (`data:` JSON)
 
@@ -63,6 +68,7 @@ Returns `text/event-stream`.
 - `tool_start` `{type, name, args}`
 - `tool_end` `{type, name, is_error, content}`
 - `permission_request` `{type, run_id, id, tool, args}` (answer via permission endpoint)
+- `question_request` `{type, run_id, id, header, question, options, multiple, allow_custom}` (answer via question endpoint)
 - `fallback` `{type, from, to, error}`
 - `verify_failed` `{type, message}`
 - `compacted` `{type, before, after}`
