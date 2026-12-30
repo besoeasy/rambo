@@ -14,6 +14,7 @@ pub fn build_commands(prompts: &[PromptCommand]) -> Vec<CommandItem> {
         cmd("help", "Show available commands"),
         cmd("connect", "Configure an LLM provider"),
         cmd("model", "Choose smart/balanced/small models"),
+        cmd("next", "Focus or run a suggested next action"),
         cmd("build", "Switch to BUILD mode"),
         cmd("plan", "Switch to PLAN mode (read-only)"),
         cmd("new", "Start a new session"),
@@ -52,8 +53,8 @@ fn cmd(name: &str, description: &str) -> CommandItem {
 fn is_builtin(name: &str) -> bool {
     matches!(
         name,
-        "help" | "connect" | "model" | "build" | "plan" | "new" | "sessions" | "clear"
-            | "exit" | "quit"
+        "help" | "connect" | "model" | "next" | "build" | "plan" | "new" | "sessions"
+            | "clear" | "exit" | "quit"
     )
 }
 

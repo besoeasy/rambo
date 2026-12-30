@@ -216,19 +216,36 @@ fn draw_model_picker(frame: &mut Frame, area: Rect, app: &App) {
 fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App) {
     let mut lines = Vec::new();
     for (i, action) in app.next_actions.iter().take(3).enumerate() {
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!(" {} ", i + 1),
+        let selected = app.next_selected == Some(i);
+        let (num_style, text_style, prefix) = if selected {
+            (
+                Style::new().fg(Color::Black).bg(Color::Yellow).bold(),
+                Style::new().fg(Color::Black).bg(Color::Yellow).bold(),
+                "▶",
+            )
+        } else {
+            (
                 Style::new().fg(Color::Black).bg(Color::Cyan).bold(),
-            ),
+                Style::new().fg(Color::White),
+                " ",
+            )
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{prefix} {} ", i + 1), num_style),
             Span::raw(" "),
-            Span::styled(action.clone(), Style::new().fg(Color::White)),
+            Span::styled(action.clone(), text_style),
         ]));
     }
+    let focused = app.next_selected.is_some();
+    let title = if focused {
+        " Next actions — ↑/↓ select · Enter run · Esc cancel "
+    } else {
+        " Next actions "
+    };
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::new().fg(Color::Cyan))
-        .title(" Next actions ");
+        .border_style(Style::new().fg(if focused { Color::Yellow } else { Color::Cyan }))
+        .title(title);
     frame.render_widget(
         Paragraph::new(lines)
             .block(block)

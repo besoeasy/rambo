@@ -103,6 +103,7 @@ pub struct App {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub next_actions: Vec<String>,
+    pub next_selected: Option<usize>,
     pub should_quit: bool,
 }
 
@@ -130,6 +131,7 @@ impl App {
             input_tokens: 0,
             output_tokens: 0,
             next_actions: Vec::new(),
+            next_selected: None,
             should_quit: false,
         };
         app.push_system("Type a prompt, or / for commands. Tab completes, Ctrl+X exits.".into());
@@ -138,6 +140,17 @@ impl App {
 
     pub fn clear_next_actions(&mut self) {
         self.next_actions.clear();
+        self.next_selected = None;
+    }
+
+    pub fn focus_next_actions(&mut self) -> bool {
+        if self.next_actions.is_empty() {
+            self.next_selected = None;
+            return false;
+        }
+        self.next_selected = Some(0);
+        self.status = "Next actions: ↑/↓ select · Enter run · Esc cancel".into();
+        true
     }
 
     pub fn set_usage(&mut self, input_tokens: u64, output_tokens: u64) {
@@ -227,6 +240,9 @@ impl App {
         }
         if self.model_wizard.is_some() {
             return self.handle_model_key(key);
+        }
+        if self.next_selected.is_some() {
+            return self.handle_next_key(key);
         }
         if !self.permissions.is_empty() {
             return self.handle_permission_key(key);
@@ -345,6 +361,53 @@ impl App {
             }
             KeyCode::End => {
                 self.cursor = self.input.len();
+                AppAction::None
+            }
+            _ => AppAction::None,
+        }
+    }
+
+    fn handle_next_key(&mut self, key: KeyEvent) -> AppAction {
+        match key.code {
+            KeyCode::Esc => {
+                self.next_selected = None;
+                self.status = "Ready".into();
+                AppAction::None
+            }
+            KeyCode::Up => {
+                let len = self.next_actions.len();
+                if len > 0 {
+                    let cur = self.next_selected.unwrap_or(0);
+                    self.next_selected = Some(if cur == 0 { len - 1 } else { cur - 1 });
+                }
+                AppAction::None
+            }
+            KeyCode::Down => {
+                let len = self.next_actions.len();
+                if len > 0 {
+                    let cur = self.next_selected.unwrap_or(0);
+                    self.next_selected = Some((cur + 1) % len);
+                }
+                AppAction::None
+            }
+            KeyCode::Enter => {
+                let Some(i) = self.next_selected else {
+                    return AppAction::None;
+                };
+                let Some(action) = self.next_actions.get(i).cloned() else {
+                    self.next_selected = None;
+                    return AppAction::None;
+                };
+                self.next_selected = None;
+                self.next_actions.clear();
+                self.status = "Ready".into();
+                AppAction::Submit(action)
+            }
+            KeyCode::Char(c @ '1'..='3') => {
+                let idx = (c as u8 - b'1') as usize;
+                if idx < self.next_actions.len() {
+                    self.next_selected = Some(idx);
+                }
                 AppAction::None
             }
             _ => AppAction::None,
