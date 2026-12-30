@@ -1,0 +1,156 @@
+name: release
+
+# Manual release: Actions tab -> release -> Run workflow.
+# Takes no inputs. Builds Linux release binaries, creates a checksum file,
+# and publishes a GitHub release tagged with the X.YYMM.Z version.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # Manual major version (X in X.YYMM.Z).
+  MAJOR: "0"
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Resolve version and check it is unused
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          major="$MAJOR"
+          if ! [[ "$major" =~ ^[0-9]+$ ]]; then
+            echo "::error::MAJOR must be numeric: $major"
+            exit 1
+          fi
+
+          # Version scheme: X.YYMM.Z
+          #   X    = manual major (MAJOR env above; 0 for now)
+          #   YYMM = UTC year/month (e.g. 2026-12 -> 2612)
+          #   Z    = UTC minutes since the start of the month
+          read -r year month day hour minute <<< "$(date -u '+%y %m %d %H %M')"
+          year=$((10#$year))
+          month=$((10#$month))
+          day=$((10#$day))
+          hour=$((10#$hour))
+          minute=$((10#$minute))
+          yymm=$((year * 100 + month))
+          z=$(((day - 1) * 1440 + hour * 60 + minute))
+          version="${major}.${yymm}.${z}"
+
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Generated version is invalid: $version"
+            exit 1
+          fi
+          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $version already exists; retry after the next UTC minute."
+            exit 1
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Release version: $version" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build linux-${{ matrix.arch }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    env:
+      RAMBO_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked --bin rambo
+
+      - name: Package release asset
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          bin="target/release/rambo"
+          test -x "$bin"
+          actual="$("$bin" --version)"
+          if [ "$actual" != "rambo ${RAMBO_VERSION}" ]; then
+            echo "::error::unexpected binary version: $actual (expected rambo ${RAMBO_VERSION})"
+            exit 1
+          fi
+
+          asset="rambo-${RAMBO_VERSION}-linux-${ARCH}.tar.gz"
+          dir="dist/rambo-${RAMBO_VERSION}-linux-${ARCH}"
+          mkdir -p "$dir"
+          cp "$bin" "$dir/rambo"
+          cp README.md LICENSE "$dir/"
+          tar -C dist -czf "dist/$asset" "rambo-${RAMBO_VERSION}-linux-${ARCH}"
+          rm -rf "$dir"
+          ls -lh "dist/$asset"
+
+      - name: Upload release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: rambo-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish GitHub release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: rambo-linux-*
+          merge-multiple: true
+
+      - name: Create checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release create "$VERSION" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Rambo $VERSION" \
+            --generate-notes
