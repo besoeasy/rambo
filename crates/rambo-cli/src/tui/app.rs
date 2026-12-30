@@ -2,6 +2,7 @@
 
 use crate::tui::commands::{self, CommandItem};
 use crate::tui::model_wizard::{ModelSaveInfo, ModelWizard};
+use rambo_agent::{QuestionAnswer, QuestionRequest};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::VecDeque;
 use tokio::sync::oneshot;
@@ -10,6 +11,20 @@ pub struct PermissionPrompt {
     pub tool: String,
     pub detail: String,
     pub respond: oneshot::Sender<bool>,
+}
+
+pub struct QuestionPrompt {
+    pub request: QuestionRequest,
+    pub respond: oneshot::Sender<Option<QuestionAnswer>>,
+}
+
+pub struct QuestionState {
+    pub prompt: QuestionPrompt,
+    pub selected: usize,
+    pub checked: Vec<bool>,
+    pub custom_mode: bool,
+    pub custom_input: Vec<char>,
+    pub custom_cursor: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -97,6 +112,8 @@ pub struct App {
     pub scroll_back: usize,
     pub auto_scroll: bool,
     pub permissions: VecDeque<PermissionPrompt>,
+    pub question: Option<QuestionState>,
+    pub question_queue: VecDeque<QuestionPrompt>,
     pub connect: Option<ConnectWizard>,
     pub model_wizard: Option<ModelWizard>,
     pub mode: AgentMode,
@@ -125,6 +142,8 @@ impl App {
             scroll_back: 0,
             auto_scroll: true,
             permissions: VecDeque::new(),
+            question: None,
+            question_queue: VecDeque::new(),
             connect: None,
             model_wizard: None,
             mode: AgentMode::Build,
@@ -240,6 +259,9 @@ impl App {
         }
         if self.model_wizard.is_some() {
             return self.handle_model_key(key);
+        }
+        if self.question.is_some() {
+            return self.handle_question_key(key);
         }
         if self.next_selected.is_some() {
             return self.handle_next_key(key);
@@ -364,6 +386,190 @@ impl App {
                 AppAction::None
             }
             _ => AppAction::None,
+        }
+    }
+
+    pub fn enqueue_question(&mut self, prompt: QuestionPrompt) {
+        if self.question.is_none() {
+            self.start_question(prompt);
+        } else {
+            self.question_queue.push_back(prompt);
+        }
+    }
+
+    fn start_question(&mut self, prompt: QuestionPrompt) {
+        let n = prompt.request.options.len();
+        self.question = Some(QuestionState {
+            prompt,
+            selected: 0,
+            checked: vec![false; n],
+            custom_mode: false,
+            custom_input: Vec::new(),
+            custom_cursor: 0,
+        });
+        self.status = "Question waiting for answer".into();
+    }
+
+    fn complete_question(&mut self, answer: Option<QuestionAnswer>) {
+        if let Some(state) = self.question.take() {
+            let _ = state.prompt.respond.send(answer);
+        }
+        if let Some(next) = self.question_queue.pop_front() {
+            self.start_question(next);
+        } else {
+            self.status = "Thinking…".into();
+        }
+    }
+
+    fn handle_question_key(&mut self, key: KeyEvent) -> AppAction {
+        let Some(state) = self.question.as_mut() else {
+            return AppAction::None;
+        };
+        if state.custom_mode {
+            match key.code {
+                KeyCode::Esc => {
+                    state.custom_mode = false;
+                    state.custom_input.clear();
+                    state.custom_cursor = 0;
+                    AppAction::None
+                }
+                KeyCode::Enter => {
+                    let text: String = state.custom_input.iter().collect();
+                    let text = text.trim().to_string();
+                    if text.is_empty() {
+                        return AppAction::None;
+                    }
+                    let request = &state.prompt.request;
+                    let mut selected = Vec::new();
+                    if request.multiple {
+                        for (i, opt) in request.options.iter().enumerate() {
+                            if state.checked.get(i).copied().unwrap_or(false) {
+                                selected.push(opt.label.clone());
+                            }
+                        }
+                    }
+                    self.complete_question(Some(QuestionAnswer {
+                        selected,
+                        custom: Some(text),
+                    }));
+                    AppAction::None
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    state.custom_input.clear();
+                    state.custom_cursor = 0;
+                    AppAction::None
+                }
+                KeyCode::Char(c)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    state.custom_input.insert(state.custom_cursor, c);
+                    state.custom_cursor += 1;
+                    AppAction::None
+                }
+                KeyCode::Backspace => {
+                    if state.custom_cursor > 0 {
+                        state.custom_cursor -= 1;
+                        state.custom_input.remove(state.custom_cursor);
+                    }
+                    AppAction::None
+                }
+                KeyCode::Delete => {
+                    if state.custom_cursor < state.custom_input.len() {
+                        state.custom_input.remove(state.custom_cursor);
+                    }
+                    AppAction::None
+                }
+                KeyCode::Left => {
+                    state.custom_cursor = state.custom_cursor.saturating_sub(1);
+                    AppAction::None
+                }
+                KeyCode::Right => {
+                    if state.custom_cursor < state.custom_input.len() {
+                        state.custom_cursor += 1;
+                    }
+                    AppAction::None
+                }
+                KeyCode::Home => {
+                    state.custom_cursor = 0;
+                    AppAction::None
+                }
+                KeyCode::End => {
+                    state.custom_cursor = state.custom_input.len();
+                    AppAction::None
+                }
+                _ => AppAction::None,
+            }
+        } else {
+            let option_count = state.prompt.request.options.len()
+                + if state.prompt.request.allow_custom { 1 } else { 0 };
+            match key.code {
+                KeyCode::Esc => {
+                    self.complete_question(None);
+                    AppAction::None
+                }
+                KeyCode::Up => {
+                    if option_count > 0 {
+                        state.selected = if state.selected == 0 {
+                            option_count - 1
+                        } else {
+                            state.selected - 1
+                        };
+                    }
+                    AppAction::None
+                }
+                KeyCode::Down => {
+                    if option_count > 0 {
+                        state.selected = (state.selected + 1) % option_count;
+                    }
+                    AppAction::None
+                }
+                KeyCode::Char(' ') => {
+                    if state.prompt.request.multiple {
+                        let idx = state.selected;
+                        if idx < state.prompt.request.options.len() {
+                            if let Some(v) = state.checked.get_mut(idx) {
+                                *v = !*v;
+                            }
+                        }
+                    }
+                    AppAction::None
+                }
+                KeyCode::Enter => {
+                    let idx = state.selected;
+                    let option_count_real = state.prompt.request.options.len();
+                    if idx < option_count_real {
+                        let label = state.prompt.request.options[idx].label.clone();
+                        let answer = if state.prompt.request.multiple {
+                            let mut selected = Vec::new();
+                            for (i, opt) in state.prompt.request.options.iter().enumerate() {
+                                if state.checked.get(i).copied().unwrap_or(false) {
+                                    selected.push(opt.label.clone());
+                                }
+                            }
+                            if selected.is_empty() {
+                                selected.push(label);
+                            }
+                            QuestionAnswer {
+                                selected,
+                                custom: None,
+                            }
+                        } else {
+                            QuestionAnswer {
+                                selected: vec![label],
+                                custom: None,
+                            }
+                        };
+                        self.complete_question(Some(answer));
+                    } else if state.prompt.request.allow_custom {
+                        state.custom_mode = true;
+                        state.custom_input.clear();
+                        state.custom_cursor = 0;
+                    }
+                    AppAction::None
+                }
+                _ => AppAction::None,
+            }
         }
     }
 
@@ -558,6 +764,15 @@ impl App {
 
     pub fn handle_paste(&mut self, text: &str) {
         let cleaned = text.replace(['\r', '\n'], " ");
+        if let Some(state) = self.question.as_mut() {
+            if state.custom_mode {
+                for c in cleaned.chars() {
+                    state.custom_input.insert(state.custom_cursor, c);
+                    state.custom_cursor += 1;
+                }
+                return;
+            }
+        }
         for c in cleaned.chars() {
             self.input.insert(self.cursor, c);
             self.cursor += 1;

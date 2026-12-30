@@ -28,6 +28,32 @@ pub trait FormatterProvider: Send + Sync {
     async fn format_file(&self, path: &Path) -> Option<String>;
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuestionOption {
+    pub label: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct QuestionRequest {
+    pub header: String,
+    pub question: String,
+    pub options: Vec<QuestionOption>,
+    pub multiple: bool,
+    pub allow_custom: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuestionAnswer {
+    pub selected: Vec<String>,
+    pub custom: Option<String>,
+}
+
+#[async_trait::async_trait]
+pub trait QuestionProvider: Send + Sync {
+    async fn ask(&self, request: QuestionRequest) -> Option<QuestionAnswer>;
+}
+
 #[async_trait::async_trait]
 pub trait VerifyProvider: Send + Sync {
     /// Returns None when verification passes / not configured, Some(report) on failure.
@@ -62,6 +88,8 @@ pub struct ToolContext {
     pub diagnostics: Option<Arc<dyn DiagnosticsProvider>>,
     /// Optional formatter provider (auto-run after edits).
     pub formatter: Option<Arc<dyn FormatterProvider>>,
+    /// Optional interactive question provider for structured decisions.
+    pub question: Option<Arc<dyn QuestionProvider>>,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -81,6 +109,7 @@ impl ToolContext {
             request_install: None,
             diagnostics: None,
             formatter: None,
+            question: None,
         }
     }
 }

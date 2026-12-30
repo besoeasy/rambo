@@ -1,7 +1,7 @@
 //! Rendering: header, transcript, command popup, composer, footer and
 //! inline permission modal.
 
-use crate::tui::app::{AgentMode, App, ConnectStep, Entry, EntryKind};
+use crate::tui::app::{AgentMode, App, ConnectStep, Entry, EntryKind, QuestionState};
 use crate::tui::model_wizard::ModelStep;
 use ratatui::Frame;
 use ratatui::prelude::Stylize;
@@ -53,6 +53,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_footer(frame, chunks[5], app);
     if let Some(p) = app.permissions.front() {
         draw_permission(frame, area, &p.tool, &p.detail);
+    }
+    if let Some(q) = &app.question {
+        draw_question(frame, area, q);
     }
 }
 
@@ -375,6 +378,102 @@ fn draw_permission(frame: &mut Frame, area: Rect, tool: &str, detail: &str) {
     ];
     frame.render_widget(
         Paragraph::new(text)
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        rect,
+    );
+}
+
+
+fn draw_question(frame: &mut Frame, area: Rect, state: &QuestionState) {
+    let req = &state.prompt.request;
+    let width = area.width.saturating_sub(10).clamp(40, 84);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    lines.push(Line::from(Span::styled(
+        req.question.clone(),
+        Style::new().fg(Color::White).bold(),
+    )));
+    if req.multiple {
+        lines.push(Line::from(Span::styled(
+            "Select one or more (Space toggles)",
+            Style::new().fg(Color::DarkGray),
+        )));
+    }
+    lines.push(Line::raw(""));
+    for (i, opt) in req.options.iter().enumerate() {
+        let selected = !state.custom_mode && state.selected == i;
+        let prefix = if selected { "▶ " } else { "  " };
+        let mark = if req.multiple {
+            if state.checked.get(i).copied().unwrap_or(false) {
+                "[x]"
+            } else {
+                "[ ]"
+            }
+        } else if selected {
+            "●"
+        } else {
+            "○"
+        };
+        let style = if selected {
+            Style::new().fg(Color::Black).bg(Color::Yellow).bold()
+        } else {
+            Style::new().fg(Color::White)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(prefix, Style::new().fg(Color::Yellow)),
+            Span::styled(format!("{mark} "), style),
+            Span::styled(opt.label.clone(), style),
+        ]));
+        if !opt.description.is_empty() {
+            lines.push(Line::from(Span::styled(
+                format!("    {}", opt.description),
+                Style::new().fg(Color::DarkGray),
+            )));
+        }
+    }
+    if req.allow_custom {
+        let idx = req.options.len();
+        let selected = !state.custom_mode && state.selected == idx;
+        let prefix = if selected { "▶ " } else { "  " };
+        let label = if state.custom_mode {
+            let text: String = state.custom_input.iter().collect();
+            format!("Other: {text}▌")
+        } else {
+            "Other (custom answer)".to_string()
+        };
+        let style = if selected || state.custom_mode {
+            Style::new().fg(Color::Black).bg(Color::Yellow).bold()
+        } else {
+            Style::new().fg(Color::White)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(prefix, Style::new().fg(Color::Yellow)),
+            Span::styled("  ", style),
+            Span::styled(label, style),
+        ]));
+    }
+    lines.push(Line::raw(""));
+    let hint = if state.custom_mode {
+        "Enter submit · Esc back · Ctrl+U clear"
+    } else if req.multiple {
+        "↑/↓ select · Space toggle · Enter confirm · Esc cancel"
+    } else {
+        "↑/↓ select · Enter confirm · Esc cancel"
+    };
+    lines.push(Line::from(Span::styled(hint, Style::new().fg(Color::DarkGray))));
+    let inner_width = width.saturating_sub(4).max(1) as usize;
+    let wrap_extra = req.question.chars().count() / inner_width;
+    let height = (lines.len() as u16 + wrap_extra as u16 + 2).min(area.height);
+    let x = area.x + (area.width.saturating_sub(width)) / 2;
+    let y = area.y + (area.height.saturating_sub(height)) / 2;
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(Color::Yellow).bold())
+        .title(format!(" {} ", req.header));
+    frame.render_widget(
+        Paragraph::new(lines)
             .block(block)
             .wrap(Wrap { trim: false }),
         rect,

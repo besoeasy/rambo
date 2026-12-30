@@ -7,7 +7,7 @@ mod model_wizard;
 mod next_actions;
 mod ui;
 
-use app::{AgentMode, App, AppAction, ConnectInfo, PermissionPrompt};
+use app::{AgentMode, App, AppAction, ConnectInfo, PermissionPrompt, QuestionPrompt};
 use model_wizard::{ModelRoleExisting, ModelSaveInfo};
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
 use crossterm::execute;
@@ -15,7 +15,7 @@ use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use futures_util::StreamExt;
-use rambo_agent::{Agent, AgentEvent, Tool, ToolContext, ToolResult};
+use rambo_agent::{Agent, AgentEvent, QuestionAnswer, QuestionProvider, QuestionRequest, Tool, ToolContext, ToolResult};
 use rambo_ai::Message;
 use rambo_host::Host;
 use rambo_host::config::{ModelRole, ProviderConfig, RoleModel};
@@ -27,6 +27,28 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
+
+struct TuiQuestionProvider {
+    tx: mpsc::UnboundedSender<QuestionPrompt>,
+}
+
+#[async_trait::async_trait]
+impl QuestionProvider for TuiQuestionProvider {
+    async fn ask(&self, request: QuestionRequest) -> Option<QuestionAnswer> {
+        let (tx, rx) = oneshot::channel();
+        if self
+            .tx
+            .send(QuestionPrompt {
+                request,
+                respond: tx,
+            })
+            .is_err()
+        {
+            return None;
+        }
+        rx.await.ok().flatten()
+    }
+}
 
 struct ActiveTurn {
     steer_tx: mpsc::UnboundedSender<String>,
@@ -111,6 +133,8 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     }
 
     let (ask_tx, mut ask_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
+    let (question_tx, mut question_rx) = mpsc::unbounded_channel::<QuestionPrompt>();
+    host.ctx.question = Some(Arc::new(TuiQuestionProvider { tx: question_tx }));
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Agent>();
 
@@ -200,6 +224,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
             }
             Some(ev) = ev_rx.recv() => apply_agent_event(&mut app, &mut session, ev),
             Some(req) = ask_rx.recv() => app.enqueue_permission(req),
+            Some(q) = question_rx.recv() => app.enqueue_question(q),
             Some(done_agent) = done_rx.recv() => {
                 while let Ok(ev) = ev_rx.try_recv() {
                     apply_agent_event(&mut app, &mut session, ev);

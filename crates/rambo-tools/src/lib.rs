@@ -8,6 +8,7 @@ pub mod bash;
 pub mod code_mode;
 pub mod filelock;
 pub mod patch;
+pub mod question;
 pub mod edit_match;
 pub mod fs_tools;
 pub mod git;
@@ -59,6 +60,7 @@ pub fn system_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(system::InstallTool),
         Arc::new(todo::TodoWriteTool),
         Arc::new(todo::TodoReadTool),
+        Arc::new(question::QuestionTool),
         Arc::new(lsp_tool::LspDiagnosticsTool),
         Arc::new(lsp_tool::LspDefinitionTool),
         Arc::new(lsp_tool::LspReferencesTool),

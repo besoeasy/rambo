@@ -102,7 +102,7 @@ pub fn classify_tool(tool: &str, args: &Value) -> (String, String) {
         }
         "read" | "grep" | "glob" | "ls" | "repo_map" | "lsp_diagnostics" | "lsp_definition"
         | "lsp_references" | "lsp_hover" | "lsp_symbols" | "lsp_call_hierarchy"
-        | "lsp_workspace_diagnostics" | "git_status" | "git_diff" | "git_log"
+        | "lsp_workspace_diagnostics" | "git_status" | "git_diff" | "git_log" | "question"
         | "git_worktree_list" | "pr_review" | "todo_read" | "install_tool" | "list_tools"
         | "web_fetch" | "web_search" => ("read".into(), args.to_string()),
         "execute" => ("execute".into(), "execute".into()),
