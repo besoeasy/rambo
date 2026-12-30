@@ -1,7 +1,8 @@
 //! Stamp Rambo with a release version in the X.YYMM.Z format.
 //!
-//! `RAMBO_VERSION` wins when the build script or CI sets it; otherwise the
-//! version is derived from the current UTC time:
+//! The Cargo package version is only a `0.0.0-dev` placeholder. `RAMBO_VERSION`
+//! wins when the build script or CI sets it; otherwise the version is derived
+//! from the current UTC time:
 //!   X    = manual major (`MAJOR`, currently 0)
 //!   YYMM = UTC year/month (e.g. 2026-12 -> 2612)
 //!   Z    = UTC minutes since the start of the month

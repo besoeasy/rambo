@@ -143,7 +143,7 @@ Versions use the `X.YYMM.Z` format:
 - `YYMM` — UTC year and month (for example, 2026-12 becomes `2612`)
 - `Z` — UTC minutes since the start of the month
 
-`./build.sh` and plain Cargo builds stamp the current version; set `RAMBO_VERSION` to override it or `MAJOR` to change the major. The manual **release** GitHub Action builds static `x86_64` and `aarch64` musl binaries, verifies them, creates `SHA256SUMS`, and publishes a GitHub Release tagged with the version.
+The Cargo package version is the placeholder `0.0.0-dev`; `./build.sh` and plain Cargo builds stamp the current `X.YYMM.Z` version, and the release workflow sets it explicitly. Set `RAMBO_VERSION` to override it or `MAJOR` to change the major. The manual **release** GitHub Action builds static `x86_64` and `aarch64` musl binaries, verifies them, creates `SHA256SUMS`, and publishes a GitHub Release tagged with the version.
 
 ## Development
 
