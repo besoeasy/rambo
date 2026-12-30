@@ -87,6 +87,9 @@ jobs:
       CC_x86_64_unknown_linux_musl: musl-gcc
       CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
+      - name: Configure git for SHA-256 repository
+        run: git config --global init.defaultObjectFormat sha256
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
