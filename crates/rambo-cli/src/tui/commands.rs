@@ -19,6 +19,7 @@ pub fn build_commands(prompts: &[PromptCommand]) -> Vec<CommandItem> {
         cmd("plan", "Switch to PLAN mode (read-only)"),
         cmd("new", "Start a new session"),
         cmd("sessions", "List sessions for this project"),
+        cmd("jobs", "Show terminal sessions / jobs"),
         cmd("clear", "Clear the transcript"),
         cmd("exit", "Exit Rambo"),
         cmd("quit", "Exit Rambo"),
@@ -54,7 +55,7 @@ fn is_builtin(name: &str) -> bool {
     matches!(
         name,
         "help" | "connect" | "model" | "next" | "build" | "plan" | "new" | "sessions"
-            | "clear" | "exit" | "quit"
+            | "jobs" | "clear" | "exit" | "quit"
     )
 }
 

@@ -27,11 +27,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         && app.connect.is_none()
         && app.model_wizard.is_none();
     let next_h = if show_next { 5 } else { 0 };
+    let jobs_h = if app.jobs_open { (app.jobs.len().min(6) as u16 + 2).max(4) } else { 0 };
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(popup_h),
         Constraint::Length(next_h),
+        Constraint::Length(jobs_h),
         Constraint::Length(3),
         Constraint::Length(1),
     ])
@@ -49,8 +51,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if next_h > 0 {
         draw_next_actions(frame, chunks[3], app);
     }
-    draw_composer(frame, chunks[4], app);
-    draw_footer(frame, chunks[5], app);
+    if jobs_h > 0 {
+        draw_jobs(frame, chunks[4], app);
+    }
+    draw_composer(frame, chunks[5], app);
+    draw_footer(frame, chunks[6], app);
     if let Some(p) = app.permissions.front() {
         draw_permission(frame, area, &p.tool, &p.detail);
     }
@@ -257,6 +262,30 @@ fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
+fn draw_jobs(frame: &mut Frame, area: Rect, app: &App) {
+    let mut lines = Vec::new();
+    if app.jobs.is_empty() {
+        lines.push(Line::from(Span::styled("  No terminal jobs. (agent can use terminal tool)", Style::new().fg(Color::DarkGray))));
+    } else {
+        for (i, j) in app.jobs.iter().enumerate() {
+            let selected = i == app.jobs_selected;
+            let status = if j.running { "running" } else { "exited" };
+            let code = j.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "-".into());
+            let style = if selected { Style::new().fg(Color::Black).bg(Color::Yellow).bold() } else if j.running { Style::new().fg(Color::Green) } else { Style::new().fg(Color::DarkGray) };
+            let prefix = if selected { "▶ " } else { "  " };
+            let cmd = j.command.chars().take(60).collect::<String>();
+            lines.push(Line::from(vec![
+                Span::styled(prefix, Style::new().fg(Color::Yellow)),
+                Span::styled(format!("{} ", j.id), style),
+                Span::styled(format!("[{status} code:{code}] "), style),
+                Span::styled(cmd, style),
+            ]));
+        }
+    }
+    let block = Block::default().borders(Borders::ALL).border_style(Style::new().fg(Color::Cyan)).title(" Jobs — ↑/↓ select · k kill · r refresh · Esc close ");
+    frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), area);
+}
+
 fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
     let (title, border) = if let Some(w) = &app.connect {
         let t = match w.step {
@@ -329,7 +358,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let hints = if app.connect.is_some() || app.model_wizard.is_some() {
         "↑/↓ select · Enter next · Esc cancel · Ctrl+U clear"
     } else {
-        "Enter send/steer · Alt+Enter queue · / commands · Tab complete · Shift+Tab mode · Ctrl+X quit"
+        "Enter send/steer · Alt+Enter queue · / commands · Ctrl+J jobs · Shift+Tab mode · Ctrl+X quit"
     };
     let tok_color = if app.input_tokens + app.output_tokens > 0 {
         Color::Cyan
@@ -341,11 +370,14 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
         fmt_tokens(app.input_tokens),
         fmt_tokens(app.output_tokens)
     );
+    let running = app.running_jobs();
+    let jobs = if running > 0 { format!("jobs:{running}  ") } else { String::new() };
     let line = Line::from(vec![
         Span::styled(
             format!(" {busy}{}  ", app.status),
             Style::new().fg(if app.busy { Color::Yellow } else { Color::DarkGray }),
         ),
+        Span::styled(jobs, Style::new().fg(Color::Green)),
         Span::styled(tokens, Style::new().fg(tok_color)),
         Span::styled(hints, Style::new().fg(Color::DarkGray)),
     ]);

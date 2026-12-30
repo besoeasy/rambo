@@ -15,17 +15,89 @@ use std::time::Duration;
 
 const MAX_BUFFER_BYTES: usize = 2 * 1024 * 1024;
 
-pub struct TerminalTool {
+#[derive(Clone, Debug)]
+pub struct TerminalSessionInfo {
+    pub id: String,
+    pub command: String,
+    pub cwd: String,
+    pub log_path: String,
+    pub pid: Option<u32>,
+    pub running: bool,
+    pub exit_code: Option<u32>,
+    pub bytes: u64,
+}
+
+pub struct TerminalManager {
     sessions: Arc<Mutex<HashMap<String, Arc<PtySession>>>>,
     next_id: Arc<AtomicU64>,
 }
 
-impl TerminalTool {
+impl TerminalManager {
     pub fn new() -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(AtomicU64::new(1)),
         }
+    }
+
+    pub fn list(&self) -> Vec<TerminalSessionInfo> {
+        let mut items: Vec<TerminalSessionInfo> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .map(|s| s.info())
+            .collect();
+        items.sort_by(|a, b| a.id.cmp(&b.id));
+        items
+    }
+
+    pub fn snapshot(&self, id: &str, cursor: u64) -> Option<TerminalSessionInfoSnapshot> {
+        self.sessions.lock().unwrap().get(id).map(|s| {
+            let snap = s.snapshot(cursor);
+            let info = s.info();
+            TerminalSessionInfoSnapshot { info, output: snap.output, cursor: snap.cursor, dropped_since_cursor: snap.dropped_since_cursor }
+        })
+    }
+
+    pub fn kill(&self, id: &str) -> Result<TerminalSessionInfo, String> {
+        let s = self.sessions.lock().unwrap().get(id).cloned().ok_or_else(|| format!("unknown session_id: {id}"))?;
+        let _ = s.send(b"\x03");
+        {
+            let mut child = s.child.lock().unwrap();
+            if s.state.lock().unwrap().running {
+                let _ = child.kill();
+            }
+        }
+        Ok(s.info())
+    }
+}
+
+impl Default for TerminalManager {
+    fn default() -> Self { Self::new() }
+}
+
+#[derive(Clone, Debug)]
+pub struct TerminalSessionInfoSnapshot {
+    pub info: TerminalSessionInfo,
+    pub output: String,
+    pub cursor: u64,
+    pub dropped_since_cursor: bool,
+}
+
+pub struct TerminalTool {
+    manager: Arc<TerminalManager>,
+}
+
+impl TerminalTool {
+    pub fn new() -> Self {
+        Self { manager: Arc::new(TerminalManager::new()) }
+    }
+    pub fn with_manager(manager: Arc<TerminalManager>) -> Self {
+        Self { manager }
+    }
+    pub fn manager(&self) -> Arc<TerminalManager> {
+        self.manager.clone()
     }
 }
 
@@ -62,6 +134,20 @@ struct Snapshot {
 }
 
 impl PtySession {
+    fn info(&self) -> TerminalSessionInfo {
+        let st = self.state.lock().unwrap();
+        TerminalSessionInfo {
+            id: self.id.clone(),
+            command: self.command.clone(),
+            cwd: self.cwd.clone(),
+            log_path: self.log_path.clone(),
+            pid: self.pid,
+            running: st.running,
+            exit_code: st.exit_code,
+            bytes: st.total,
+        }
+    }
+
     fn snapshot(&self, cursor: u64) -> Snapshot {
         let state = self.state.lock().unwrap();
         let start = if cursor < state.dropped {
@@ -215,7 +301,7 @@ impl TerminalTool {
             Ok(w) => w,
             Err(e) => return ToolResult::err(format!("pty writer: {e}")),
         };
-        let id = format!("term-{}", self.next_id.fetch_add(1, Ordering::SeqCst));
+        let id = format!("term-{}", self.manager.next_id.fetch_add(1, Ordering::SeqCst));
         let log_dir = ctx.rambo_home.join("terminal");
         let _ = std::fs::create_dir_all(&log_dir);
         let log_path = log_dir.join(format!("{id}.log"));
@@ -292,7 +378,7 @@ impl TerminalTool {
                 }
             }
         });
-        self.sessions
+        self.manager.sessions
             .lock()
             .unwrap()
             .insert(id, session.clone());
@@ -307,7 +393,7 @@ impl TerminalTool {
         let Some(id) = arg_str(args, "session_id") else {
             return Err(ToolResult::err("missing session_id"));
         };
-        self.sessions
+        self.manager.sessions
             .lock()
             .unwrap()
             .get(&id)
@@ -406,7 +492,7 @@ impl TerminalTool {
     }
 
     fn list_action(&self) -> ToolResult {
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self.manager.sessions.lock().unwrap();
         if sessions.is_empty() {
             return ToolResult::ok("No terminal sessions.");
         }

@@ -93,6 +93,8 @@ pub enum AppAction {
     Connect(ConnectInfo),
     ModelSaved(ModelSaveInfo),
     ToggleMode,
+    RefreshJobs,
+    KillJob,
     Quit,
 }
 
@@ -121,6 +123,9 @@ pub struct App {
     pub output_tokens: u64,
     pub next_actions: Vec<String>,
     pub next_selected: Option<usize>,
+    pub jobs_open: bool,
+    pub jobs_selected: usize,
+    pub jobs: Vec<rambo_tools::terminal::TerminalSessionInfo>,
     pub should_quit: bool,
 }
 
@@ -151,6 +156,9 @@ impl App {
             output_tokens: 0,
             next_actions: Vec::new(),
             next_selected: None,
+            jobs_open: false,
+            jobs_selected: 0,
+            jobs: Vec::new(),
             should_quit: false,
         };
         app.push_system("Type a prompt, or / for commands. Tab completes, Ctrl+X exits.".into());
@@ -160,6 +168,19 @@ impl App {
     pub fn clear_next_actions(&mut self) {
         self.next_actions.clear();
         self.next_selected = None;
+    }
+
+    pub fn toggle_jobs(&mut self) {
+        self.jobs_open = !self.jobs_open;
+        if self.jobs_open {
+            self.status = "Jobs: ↑/↓ select · k kill · r refresh · Esc close".into();
+        } else {
+            self.status = "Ready".into();
+        }
+    }
+
+    pub fn running_jobs(&self) -> usize {
+        self.jobs.iter().filter(|j| j.running).count()
     }
 
     pub fn focus_next_actions(&mut self) -> bool {
@@ -254,6 +275,10 @@ impl App {
             self.should_quit = true;
             return AppAction::Quit;
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('j') {
+            self.toggle_jobs();
+            return AppAction::None;
+        }
         if self.connect.is_some() {
             return self.handle_connect_key(key);
         }
@@ -262,6 +287,9 @@ impl App {
         }
         if self.question.is_some() {
             return self.handle_question_key(key);
+        }
+        if self.jobs_open {
+            return self.handle_jobs_key(key);
         }
         if self.next_selected.is_some() {
             return self.handle_next_key(key);
@@ -570,6 +598,31 @@ impl App {
                 }
                 _ => AppAction::None,
             }
+        }
+    }
+
+    fn handle_jobs_key(&mut self, key: KeyEvent) -> AppAction {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.jobs_open = false;
+                self.status = "Ready".into();
+                AppAction::None
+            }
+            KeyCode::Up => {
+                if !self.jobs.is_empty() {
+                    self.jobs_selected = if self.jobs_selected == 0 { self.jobs.len() - 1 } else { self.jobs_selected - 1 };
+                }
+                AppAction::None
+            }
+            KeyCode::Down => {
+                if !self.jobs.is_empty() {
+                    self.jobs_selected = (self.jobs_selected + 1) % self.jobs.len();
+                }
+                AppAction::None
+            }
+            KeyCode::Char('r') => AppAction::RefreshJobs,
+            KeyCode::Char('k') => AppAction::KillJob,
+            _ => AppAction::None,
         }
     }
 

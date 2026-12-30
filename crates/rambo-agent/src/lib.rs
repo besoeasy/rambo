@@ -90,6 +90,8 @@ pub struct ToolContext {
     pub formatter: Option<Arc<dyn FormatterProvider>>,
     /// Optional interactive question provider for structured decisions.
     pub question: Option<Arc<dyn QuestionProvider>>,
+    /// Optional terminal manager for persistent PTY sessions.
+    pub terminals: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -110,6 +112,7 @@ impl ToolContext {
             diagnostics: None,
             formatter: None,
             question: None,
+            terminals: None,
         }
     }
 }

@@ -23,10 +23,12 @@ use rambo_host::permissions::{Decision, PermissionRule, classify_tool, decide};
 use rambo_session::{Session, list_sessions, session_dir, title_of};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
+use rambo_tools::terminal::TerminalManager;
 
 struct TuiQuestionProvider {
     tx: mpsc::UnboundedSender<QuestionPrompt>,
@@ -48,6 +50,38 @@ impl QuestionProvider for TuiQuestionProvider {
         }
         rx.await.ok().flatten()
     }
+}
+
+fn terminal_manager(host: &Host) -> Option<Arc<TerminalManager>> {
+    host.ctx.terminals.as_ref().and_then(|t| t.clone().downcast::<TerminalManager>().ok())
+}
+
+fn refresh_jobs(app: &mut App, host: &Host) {
+    if let Some(m) = terminal_manager(host) {
+        app.jobs = m.list();
+        if !app.jobs.is_empty() && app.jobs_selected >= app.jobs.len() {
+            app.jobs_selected = app.jobs.len() - 1;
+        }
+    } else {
+        app.jobs.clear();
+    }
+}
+
+fn notify_job_exits(app: &mut App, host: &Host, seen: &mut HashMap<String, bool>) {
+    let Some(m) = terminal_manager(host) else { return; };
+    let jobs = m.list();
+    for j in &jobs {
+        if let Some(prev_running) = seen.get(&j.id).copied() {
+            if prev_running && !j.running {
+                let code = j.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "?".into());
+                app.push_system(format!("Job {} exited (code {code}): {}", j.id, j.command));
+            }
+        }
+        seen.insert(j.id.clone(), j.running);
+    }
+    // drop removed? keep map small
+    seen.retain(|id,_| jobs.iter().any(|j| j.id == *id));
+    app.jobs = jobs;
 }
 
 struct ActiveTurn {
@@ -140,6 +174,9 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
 
     let mut agent = Some(make_tui_agent(&host, &project, yes, ask_tx.clone(), app.mode));
     let mut active_turn: Option<ActiveTurn> = None;
+    let mut seen_jobs: HashMap<String, bool> = HashMap::new();
+    refresh_jobs(&mut app, &host);
+    for j in &app.jobs { seen_jobs.insert(j.id.clone(), j.running); }
 
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
@@ -158,6 +195,9 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
             break;
         }
         tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_millis(1000)) => {
+                notify_job_exits(&mut app, &host, &mut seen_jobs);
+            }
             maybe = events.next() => {
                 match maybe {
                     Some(Ok(Event::Key(key))) => {
@@ -212,6 +252,21 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                     AgentMode::Build
                                 };
                                 switch_mode(next, &mut app, &mut agent, &host, &project, yes, &ask_tx);
+                            }
+                            AppAction::RefreshJobs => {
+                                refresh_jobs(&mut app, &host);
+                                app.push_system(format!("Jobs refreshed ({} total).", app.jobs.len()));
+                            }
+                            AppAction::KillJob => {
+                                if let Some(job) = app.jobs.get(app.jobs_selected).cloned() {
+                                    if let Some(m) = terminal_manager(&host) {
+                                        match m.kill(&job.id) {
+                                            Ok(info) => app.push_system(format!("Killed {} ({}) running={}", info.id, info.command, info.running)),
+                                            Err(e) => app.push_error(format!("Kill failed: {e}")),
+                                        }
+                                        refresh_jobs(&mut app, &host);
+                                    }
+                                }
                             }
                             AppAction::None | AppAction::Quit => {}
                         }
@@ -407,6 +462,14 @@ async fn handle_submit(
                     for p in list.into_iter().take(20) {
                         app.push_system(format!("{}  {}", p.display(), title_of(&p)));
                     }
+                }
+                return;
+            }
+            "jobs" => {
+                refresh_jobs(app, host);
+                app.toggle_jobs();
+                if app.jobs.is_empty() {
+                    app.push_system("No terminal jobs.".into());
                 }
                 return;
             }

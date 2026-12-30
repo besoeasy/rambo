@@ -21,13 +21,17 @@ pub mod util;
 pub mod web;
 
 pub fn coding_tools() -> Vec<Arc<dyn Tool>> {
+    coding_tools_with_terminal(Arc::new(terminal::TerminalManager::new()))
+}
+
+pub fn coding_tools_with_terminal(manager: Arc<terminal::TerminalManager>) -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(fs_tools::ReadTool),
         Arc::new(fs_tools::WriteTool),
         Arc::new(fs_tools::EditTool),
         Arc::new(patch::PatchTool),
         Arc::new(bash::BashTool),
-        Arc::new(terminal::TerminalTool::new()),
+        Arc::new(terminal::TerminalTool::with_manager(manager)),
         Arc::new(fs_tools::GrepTool),
         Arc::new(fs_tools::GlobTool),
         Arc::new(fs_tools::LsTool),
@@ -79,7 +83,11 @@ pub fn web_tools() -> Vec<Arc<dyn Tool>> {
 }
 
 pub fn default_tools() -> Vec<Arc<dyn Tool>> {
-    let mut v = coding_tools();
+    default_tools_with_terminal(Arc::new(terminal::TerminalManager::new()))
+}
+
+pub fn default_tools_with_terminal(manager: Arc<terminal::TerminalManager>) -> Vec<Arc<dyn Tool>> {
+    let mut v = coding_tools_with_terminal(manager);
     v.extend(git_tools());
     v.extend(system_tools());
     v.extend(web_tools());

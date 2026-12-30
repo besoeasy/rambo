@@ -94,7 +94,9 @@ impl Host {
         ctx.diagnostics = Some(lsp_manager.clone());
         ctx.formatter = Some(Arc::new(formatter::FormatterManager::new(project)));
         ctx.rambo_home = paths.root.clone();
-        let mut tools = rambo_tools::default_tools();
+        let terminal_manager = Arc::new(rambo_tools::terminal::TerminalManager::new());
+        ctx.terminals = Some(terminal_manager.clone());
+        let mut tools = rambo_tools::default_tools_with_terminal(terminal_manager);
         let mut diagnostics = Vec::new();
 
         let mut plugin_dirs: Vec<PathBuf> = vec![paths.plugins_dir()];
