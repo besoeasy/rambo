@@ -20,7 +20,7 @@
 curl -fsSL https://raw.githubusercontent.com/besoeasy/rambo/main/install.sh | sh
 ```
 
-Static Linux builds for `x86_64` and `aarch64`, checksum verified. Re-run to update. `sh install.sh --help` for options.
+Static Linux builds for `x86_64` and `aarch64`, checksum verified. Re-run to update. `sh install.sh --help` for options. Rambo also checks GitHub Releases on startup, downloads a newer verified build, and applies it on the next run (`RAMBO_NO_UPDATE_CHECK=1` disables checks).
 
 ## Quick start
 

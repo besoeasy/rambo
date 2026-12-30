@@ -1,5 +1,6 @@
 mod serve;
 mod tui;
+mod updater;
 
 use clap::{Parser, Subcommand};
 use rambo_agent::{Agent, AgentEvent, Tool};
@@ -184,7 +185,9 @@ fn make_agent(host: &Host, project: &std::path::Path) -> Agent {
 
 #[tokio::main]
 async fn main() {
+    updater::apply_pending_and_reexec(VERSION);
     let cli = Cli::parse();
+    let _ = updater::check_and_stage(VERSION).await;
     match cli.command.unwrap_or(Commands::Chat { project: None, session: None, yes: false }) {
         Commands::Config { model, base_url, api_key, auto_approve } => cmd_config(model, base_url, api_key, auto_approve),
         Commands::Sessions { project } => cmd_sessions(project),
