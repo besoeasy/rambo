@@ -20,7 +20,7 @@ pub(crate) const VERSION: &str = env!("RAMBO_VERSION");
 #[command(
     name = "rambo",
     version = crate::VERSION,
-    about = "Rambo: Linux AI agent CLI + local API"
+    about = "A native AI coding agent for Linux"
 )]
 struct Cli {
     #[command(subcommand)]

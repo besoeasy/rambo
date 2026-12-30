@@ -17,7 +17,9 @@
 
 Rambo is a fast, local-first coding agent designed for Linux workflows. It lives where you work — in the terminal — with a focused TUI, real tool use, and a local API for automation. No subscription, no hosted lock-in: bring your own OpenAI-compatible provider and stay in control.
 
-<img src="assets/tui.png" alt="Rambo TUI showing tool calls, a markdown answer, and the interactive composer" width="100%">
+<p align="center">
+  <img src="assets/demo.gif" alt="Rambo demo showing a prompt, tool use, and a verified fix" width="100%">
+</p>
 
 ## Built for serious work
 
@@ -51,6 +53,10 @@ For one-shot and automation workflows:
 rambo run "Summarize this repo" --yes
 rambo serve --addr 127.0.0.1:7337
 ```
+
+## In your terminal
+
+<img src="assets/tui.png" alt="Rambo TUI showing tool calls, a markdown answer, and the interactive composer" width="100%">
 
 ## More
 
