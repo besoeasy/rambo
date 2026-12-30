@@ -268,6 +268,7 @@ async fn cmd_run(prompt: String, project: Option<PathBuf>, session: Option<PathB
         eprintln!("No model selected. Run `rambo` and use /model to choose one.");
         return;
     }
+    host.ctx.subagent = Some(host.subagent_runner(yes));
     host.tools = wrap_tools(host.tools.clone(), &host, yes || host.settings.auto_approve);
     let mut sess = open_or_create_session(&project, &host.paths, session);
     let mut agent = make_agent(&host, &project);

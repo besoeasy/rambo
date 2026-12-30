@@ -100,6 +100,16 @@ pub fn classify_tool(tool: &str, args: &Value) -> (String, String) {
         "git_commit" | "git_worktree_create" | "git_worktree_remove" | "pr_create" => {
             ("edit".into(), tool.into())
         }
+        "task" => {
+            let mode = s("mode");
+            let mode = if mode.trim().is_empty() { "explore".to_string() } else { mode };
+            let desc = s("description");
+            if mode.eq_ignore_ascii_case("build") {
+                ("edit".into(), format!("subagent:{desc}"))
+            } else {
+                ("read".into(), format!("subagent:{mode}:{desc}"))
+            }
+        }
         "read" | "grep" | "glob" | "ls" | "repo_map" | "lsp_diagnostics" | "lsp_definition"
         | "lsp_references" | "lsp_hover" | "lsp_symbols" | "lsp_call_hierarchy"
         | "lsp_workspace_diagnostics" | "git_status" | "git_diff" | "git_log" | "question"
@@ -182,5 +192,13 @@ mod tests {
         );
         assert_eq!(classify_tool("lsp_diagnostics", &json!({"path": "a.rs"})).0, "read");
         assert_eq!(classify_tool("git_commit", &json!({"message": "x"})).0, "edit");
+        assert_eq!(
+            classify_tool("task", &json!({"description": "scan"})).0,
+            "read"
+        );
+        assert_eq!(
+            classify_tool("task", &json!({"description": "edit", "mode": "build"})).0,
+            "edit"
+        );
     }
 }

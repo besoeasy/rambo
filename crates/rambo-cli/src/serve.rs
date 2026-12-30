@@ -314,6 +314,7 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
             runs.lock().unwrap().remove(&run_id2);
             return;
         }
+        host.ctx.subagent = Some(host.subagent_runner(yes));
         host.tools = wrap_tools(host.tools.clone(), host.settings.permissions.clone(), yes || host.settings.auto_approve, pending.clone(), tx.clone(), run_id2.clone());
         host.ctx.question = Some(Arc::new(ApiQuestionProvider {
             run_id: run_id2.clone(),

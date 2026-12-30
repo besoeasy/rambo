@@ -54,6 +54,60 @@ pub trait QuestionProvider: Send + Sync {
     async fn ask(&self, request: QuestionRequest) -> Option<QuestionAnswer>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubagentMode {
+    Explore,
+    Plan,
+    Build,
+}
+
+impl SubagentMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SubagentMode::Explore => "explore",
+            SubagentMode::Plan => "plan",
+            SubagentMode::Build => "build",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubagentModel {
+    Small,
+    Balanced,
+    Smart,
+}
+
+impl SubagentModel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SubagentModel::Small => "small",
+            SubagentModel::Balanced => "balanced",
+            SubagentModel::Smart => "smart",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SubagentRequest {
+    pub description: String,
+    pub prompt: String,
+    pub mode: SubagentMode,
+    pub role: Option<SubagentModel>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SubagentOutcome {
+    pub summary: String,
+    pub files: Vec<String>,
+    pub tool_calls: usize,
+}
+
+#[async_trait::async_trait]
+pub trait SubagentRunner: Send + Sync {
+    async fn run(&self, request: SubagentRequest) -> Result<SubagentOutcome, String>;
+}
+
 #[async_trait::async_trait]
 pub trait VerifyProvider: Send + Sync {
     /// Returns None when verification passes / not configured, Some(report) on failure.
@@ -92,6 +146,8 @@ pub struct ToolContext {
     pub question: Option<Arc<dyn QuestionProvider>>,
     /// Optional terminal manager for persistent PTY sessions.
     pub terminals: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    /// Optional delegated-subagent runner (backed by the host/provider).
+    pub subagent: Option<Arc<dyn SubagentRunner>>,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -113,6 +169,7 @@ impl ToolContext {
             formatter: None,
             question: None,
             terminals: None,
+            subagent: None,
         }
     }
 }

@@ -12,6 +12,7 @@ pub mod prompts;
 pub mod routing;
 pub mod skills;
 pub mod snapshots;
+pub mod subagent;
 pub mod verify;
 
 pub use config::{Paths, Settings, TrustStore};
@@ -97,6 +98,7 @@ impl Host {
         let terminal_manager = Arc::new(rambo_tools::terminal::TerminalManager::new());
         ctx.terminals = Some(terminal_manager.clone());
         let mut tools = rambo_tools::default_tools_with_terminal(terminal_manager);
+        tools.push(Arc::new(rambo_tools::task::TaskTool));
         let mut diagnostics = Vec::new();
 
         let mut plugin_dirs: Vec<PathBuf> = vec![paths.plugins_dir()];
@@ -120,7 +122,7 @@ impl Host {
         let skills = skills::load_skills(&paths.root, project, project_trusted);
         let prompt_commands = prompts::load_prompt_commands(&paths, project, project_trusted);
 
-        Self {
+        let mut host = Self {
             paths,
             settings,
             trust,
@@ -132,7 +134,26 @@ impl Host {
             diagnostics,
             lsp: lsp_manager,
             system_prompt_cache: std::cell::RefCell::new(None),
-        }
+        };
+        host.ctx.subagent = Some(host.subagent_runner(false));
+        host
+    }
+
+    /// Build a runner for the `task` tool from the current host settings and
+    /// raw tools. `yes` auto-approves child permission prompts; settings
+    /// `auto_approve` is honored too.
+    pub fn subagent_runner(&self, yes: bool) -> Arc<dyn rambo_agent::SubagentRunner> {
+        let mut base_ctx = self.ctx.clone();
+        base_ctx.question = None;
+        base_ctx.subagent = None;
+        Arc::new(subagent::HostSubagentRunner::new(
+            self.paths.clone(),
+            self.settings.clone(),
+            self.tools.clone(),
+            self.system_prompt(),
+            base_ctx,
+            yes || self.settings.auto_approve,
+        ))
     }
 
     /// Layered base prompt is assembled once and cached (stable prefix
@@ -294,6 +315,10 @@ for line in sys.stdin:
         let paths = Paths::with_root(&root);
         let host = Host::load(paths, Path::new("/tmp"), false).await;
         assert!(host.diagnostics.is_empty(), "{:?}", host.diagnostics);
+        assert!(
+            host.tools.iter().any(|t| t.def().name == "task"),
+            "task tool registered"
+        );
         let tool = host
             .tools
             .iter()

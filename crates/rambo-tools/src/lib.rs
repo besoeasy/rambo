@@ -15,6 +15,7 @@ pub mod git;
 pub mod lsp_tool;
 pub mod repo_map;
 pub mod system;
+pub mod task;
 pub mod terminal;
 pub mod todo;
 pub mod util;

@@ -176,6 +176,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     let (ask_tx, mut ask_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
     let (question_tx, mut question_rx) = mpsc::unbounded_channel::<QuestionPrompt>();
     host.ctx.question = Some(Arc::new(TuiQuestionProvider { tx: question_tx }));
+    host.ctx.subagent = Some(host.subagent_runner(yes));
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Agent>();
     let (shell_tx, mut shell_rx) = mpsc::unbounded_channel::<shell::ShellResult>();
@@ -265,6 +266,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &mut app,
                                 &mut agent,
                                 &mut host,
+                                yes,
                             ),
                             AppAction::Connect(info) => handle_connect(
                                 info,
@@ -703,6 +705,7 @@ fn handle_connect(
         return;
     }
     host.settings = rambo_host::Settings::load(&host.paths);
+    host.ctx.subagent = Some(host.subagent_runner(yes));
     if agent.is_none() {
         *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone(), app.mode));
     }
@@ -729,6 +732,7 @@ fn handle_model_save(
     app: &mut App,
     agent: &mut Option<Agent>,
     host: &mut Host,
+    yes: bool,
 ) {
     let mut settings = host.settings.clone();
     let mut provider_name = info.provider.clone();
@@ -760,6 +764,7 @@ fn handle_model_save(
         return;
     }
     host.settings = rambo_host::Settings::load(&host.paths);
+    host.ctx.subagent = Some(host.subagent_runner(yes));
     if let Some(a) = agent.as_mut() {
         let _ = super::configure_agent_for_role(host, ModelRole::Balanced, a);
     }
@@ -1206,6 +1211,16 @@ impl Tool for TuiPermTool {
 
     async fn execute(&self, args: &serde_json::Value, ctx: &ToolContext) -> ToolResult {
         let name = self.inner.def().name;
+        if self.mode == AgentMode::Plan
+            && name == "task"
+            && args
+                .get("mode")
+                .and_then(|v| v.as_str())
+                .map(|m| m.trim().eq_ignore_ascii_case("build"))
+                .unwrap_or(false)
+        {
+            return ToolResult::err("permission denied: task build is unavailable in PLAN mode");
+        }
         let (action, resource) = classify_tool(&name, args);
         let mut decision = decide(&self.rules, &action, &resource);
         if self.mode == AgentMode::Plan && action == "shell" && decision == Decision::Allow {
