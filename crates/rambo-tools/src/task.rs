@@ -67,6 +67,7 @@ impl Tool for TaskTool {
             return ToolResult::err("no subagent runner available in this host");
         };
         let request = SubagentRequest {
+            call_id: ctx.current_call_id.clone(),
             description: description.to_string(),
             prompt: prompt.to_string(),
             mode,
@@ -184,6 +185,7 @@ mod tests {
             fail: false,
         });
         let mut ctx = ToolContext::new("/tmp");
+        ctx.current_call_id = Some("call-7".into());
         ctx.subagent = Some(runner.clone());
         let res = TaskTool
             .execute(
@@ -197,6 +199,7 @@ mod tests {
         assert!(res.content.contains("- src/lib.rs"));
         let seen = runner.seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].call_id.as_deref(), Some("call-7"));
         assert_eq!(seen[0].description, "inspect");
         assert_eq!(seen[0].mode, SubagentMode::Explore);
         assert_eq!(seen[0].role, None);

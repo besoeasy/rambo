@@ -8,13 +8,16 @@
 use crate::config::{ModelRole, ResolvedModel, Settings};
 use crate::{permissions, routing, Paths};
 use rambo_agent::{
-    Agent, SubagentMode, SubagentModel, SubagentOutcome, SubagentRequest, SubagentRunner, Tool,
-    ToolContext, ToolResult,
+    Agent, AgentEvent, SubagentMode, SubagentModel, SubagentOutcome, SubagentProgress,
+    SubagentRequest, SubagentRunner, Tool, ToolContext, ToolResult,
 };
 use rambo_ai::{ChainEntry, FallbackProvider, Message, OpenAiProvider, Provider, ToolDef};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use tokio::sync::mpsc::UnboundedSender;
+
+mod progress;
 
 const READ_ONLY_TOOLS: &[&str] = &[
     "read",
@@ -55,6 +58,7 @@ pub struct HostSubagentRunner {
     system_prompt: String,
     base_ctx: ToolContext,
     yes: bool,
+    progress: Option<UnboundedSender<AgentEvent>>,
 }
 
 impl HostSubagentRunner {
@@ -65,6 +69,7 @@ impl HostSubagentRunner {
         system_prompt: String,
         base_ctx: ToolContext,
         yes: bool,
+        progress: Option<UnboundedSender<AgentEvent>>,
     ) -> Self {
         Self {
             paths,
@@ -73,6 +78,7 @@ impl HostSubagentRunner {
             system_prompt,
             base_ctx,
             yes,
+            progress,
         }
     }
 
@@ -80,6 +86,7 @@ impl HostSubagentRunner {
         let mut ctx = self.base_ctx.clone();
         ctx.question = None;
         ctx.subagent = None;
+        ctx.current_call_id = None;
         ctx
     }
 
@@ -117,6 +124,16 @@ impl SubagentRunner for HostSubagentRunner {
             .settings
             .resolved_for_role(role, &self.paths)
             .ok_or_else(|| "no model selected; run /model to choose one".to_string())?;
+        progress::emit(
+            self.progress.as_ref(),
+            &request.call_id,
+            SubagentProgress::Started {
+                description: request.description.clone(),
+                mode,
+                role: progress_role(role),
+                model: resolved.model.clone(),
+            },
+        );
         let provider = provider_for_resolved(&self.settings, &self.paths, &resolved);
         let system = format!(
             "{}\n\n## Delegated subagent\nMode: {}\n{}\n\nSubagent rules:\n- You are working for a parent agent; complete the task independently.\n- Do not delegate further and do not ask the user questions.\n- Ignore the main-agent next-actions requirement; do not end with a numbered next-actions list.\n- Return a concise report with concrete evidence and key file paths.\n",
@@ -131,10 +148,34 @@ impl SubagentRunner for HostSubagentRunner {
         }
         agent.max_turns = MAX_CHILD_TURNS;
         let ctx = self.child_ctx();
-        let summary = agent
-            .run(prompt, &ctx, None)
-            .await
-            .map_err(|e| format!("provider error: {e}"))?;
+        let (child_tx, forward) = match self.progress.clone() {
+            Some(tx) => {
+                let (child_tx, child_rx) = tokio::sync::mpsc::unbounded_channel();
+                let handle = tokio::spawn(progress::forward(request.call_id.clone(), child_rx, tx));
+                (Some(child_tx), Some(handle))
+            }
+            None => (None, None),
+        };
+        let result = agent.run(prompt, &ctx, child_tx.as_ref()).await;
+        drop(child_tx);
+        if let Some(handle) = forward {
+            let _ = handle.await;
+        }
+        let summary = match result {
+            Ok(summary) => summary,
+            Err(e) => {
+                let message = e.to_string();
+                progress::emit(
+                    self.progress.as_ref(),
+                    &request.call_id,
+                    SubagentProgress::Completed {
+                        ok: false,
+                        detail: Some(message.clone()),
+                    },
+                );
+                return Err(format!("provider error: {message}"));
+            }
+        };
         let tool_calls = agent
             .messages
             .iter()
@@ -144,11 +185,29 @@ impl SubagentRunner for HostSubagentRunner {
             })
             .sum();
         let files = collect_key_files(&agent.messages);
+        let detail = summary
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(str::to_string);
+        progress::emit(
+            self.progress.as_ref(),
+            &request.call_id,
+            SubagentProgress::Completed { ok: true, detail },
+        );
         Ok(SubagentOutcome {
             summary,
             files,
             tool_calls,
         })
+    }
+}
+
+fn progress_role(role: ModelRole) -> SubagentModel {
+    match role {
+        ModelRole::Small => SubagentModel::Small,
+        ModelRole::Balanced => SubagentModel::Balanced,
+        ModelRole::Smart => SubagentModel::Smart,
     }
 }
 
@@ -288,147 +347,4 @@ fn collect_patch_files(patch: &str, files: &mut BTreeSet<String>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use std::sync::Mutex;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
-
-    #[test]
-    fn filters_tools_by_mode() {
-        for name in ["read", "grep", "git_diff", "lsp_references"] {
-            assert!(tool_allowed(name, SubagentMode::Explore), "{name}");
-            assert!(tool_allowed(name, SubagentMode::Plan), "{name}");
-        }
-        for name in ["write", "edit", "bash", "terminal", "execute", "install_tool"] {
-            assert!(!tool_allowed(name, SubagentMode::Explore), "{name}");
-            assert!(!tool_allowed(name, SubagentMode::Plan), "{name}");
-            assert!(tool_allowed(name, SubagentMode::Build), "{name}");
-        }
-        for mode in [SubagentMode::Explore, SubagentMode::Plan, SubagentMode::Build] {
-            assert!(!tool_allowed("task", mode));
-            assert!(!tool_allowed("question", mode));
-        }
-    }
-
-    #[test]
-    fn collects_paths_from_file_tools_and_patches() {
-        let messages = vec![
-            Message::User { content: "go".into() },
-            Message::Assistant {
-                content: String::new(),
-                tool_calls: vec![
-                    rambo_ai::ToolCall {
-                        id: "1".into(),
-                        name: "read".into(),
-                        arguments: json!({"path": "src/lib.rs"}),
-                    },
-                    rambo_ai::ToolCall {
-                        id: "2".into(),
-                        name: "patch".into(),
-                        arguments: json!({"patch": "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n--- /dev/null\n+++ b/new.txt\n"}),
-                    },
-                ],
-            },
-        ];
-        let files = collect_key_files(&messages);
-        assert_eq!(files, vec!["a.txt", "new.txt", "src/lib.rs"]);
-    }
-
-    async fn read_http_request(sock: &mut tokio::net::TcpStream) -> String {
-        let mut bytes = Vec::new();
-        let mut buf = [0u8; 8192];
-        loop {
-            match tokio::time::timeout(std::time::Duration::from_millis(500), sock.read(&mut buf)).await {
-                Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
-                Ok(Ok(n)) => {
-                    bytes.extend_from_slice(&buf[..n]);
-                    let text = String::from_utf8_lossy(&bytes).into_owned();
-                    if let Some(pos) = text.find("\r\n\r\n") {
-                        let headers = &text[..pos];
-                        if let Some(want) = headers.lines().find_map(|line| {
-                            let lower = line.to_ascii_lowercase();
-                            lower
-                                .strip_prefix("content-length:")
-                                .and_then(|v| v.trim().parse::<usize>().ok())
-                        }) {
-                            if bytes.len() >= pos + 4 + want {
-                                break;
-                            }
-                        } else if text.ends_with("0\r\n\r\n") {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-
-    #[tokio::test]
-    async fn explore_runner_calls_provider_with_readonly_tools() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let captured: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-        let captured_srv = captured.clone();
-        let server = tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let req = read_http_request(&mut sock).await;
-            *captured_srv.lock().unwrap() = Some(req);
-            let body = concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"Found the answer.\"}}]}\n\n",
-                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\n",
-                "data: [DONE]\n\n"
-            );
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            let _ = sock.write_all(resp.as_bytes()).await;
-        });
-
-        let mut settings = Settings::default();
-        settings.model = "mock-model".into();
-        settings.base_url = format!("http://{addr}/v1");
-        let paths = Paths::with_root(std::env::temp_dir().join(format!(
-            "rambo-subagent-{}",
-            std::process::id()
-        )));
-        let project = std::env::temp_dir();
-        let mut tools = rambo_tools::default_tools();
-        tools.push(Arc::new(rambo_tools::task::TaskTool));
-        let ctx = ToolContext::new(&project);
-        let runner = HostSubagentRunner::new(
-            paths,
-            settings,
-            tools,
-            "BASE PROMPT".into(),
-            ctx,
-            false,
-        );
-        let outcome = runner
-            .run(SubagentRequest {
-                description: "inspect".into(),
-                prompt: "Find the answer.".into(),
-                mode: SubagentMode::Explore,
-                role: None,
-            })
-            .await
-            .unwrap();
-        assert_eq!(outcome.summary, "Found the answer.");
-        assert_eq!(outcome.tool_calls, 0);
-        server.await.unwrap();
-
-        let req = captured.lock().unwrap().clone().unwrap();
-        assert!(req.contains("\"model\":\"mock-model\""), "{req}");
-        assert!(req.contains("\"name\":\"read\""), "{req}");
-        assert!(!req.contains("\"name\":\"write\""), "{req}");
-        assert!(!req.contains("\"name\":\"bash\""), "{req}");
-        assert!(!req.contains("\"name\":\"execute\""), "{req}");
-        assert!(!req.contains("\"name\":\"task\""), "{req}");
-        assert!(req.contains("Read-only research mode"), "{req}");
-        assert!(req.contains("do not end with a numbered next-actions list"), "{req}");
-    }
-}
+mod tests;

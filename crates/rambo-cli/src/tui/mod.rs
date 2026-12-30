@@ -9,6 +9,7 @@ mod model_wizard;
 mod next_actions;
 mod sessions;
 mod shell;
+mod subagent;
 mod ui;
 
 use app::{AgentMode, App, AppAction, ConnectInfo, PermissionPrompt, QuestionPrompt};
@@ -175,9 +176,9 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
 
     let (ask_tx, mut ask_rx) = mpsc::unbounded_channel::<PermissionPrompt>();
     let (question_tx, mut question_rx) = mpsc::unbounded_channel::<QuestionPrompt>();
-    host.ctx.question = Some(Arc::new(TuiQuestionProvider { tx: question_tx }));
-    host.ctx.subagent = Some(host.subagent_runner(yes));
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
+    host.ctx.question = Some(Arc::new(TuiQuestionProvider { tx: question_tx }));
+    host.ctx.subagent = Some(host.subagent_runner_with_progress(yes, Some(ev_tx.clone())));
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Agent>();
     let (shell_tx, mut shell_rx) = mpsc::unbounded_channel::<shell::ShellResult>();
     let (side_tx, mut side_rx) = mpsc::unbounded_channel::<btw::SideEvent>();
@@ -266,6 +267,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &mut app,
                                 &mut agent,
                                 &mut host,
+                                &ev_tx,
                                 yes,
                             ),
                             AppAction::Connect(info) => handle_connect(
@@ -275,6 +277,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &mut host,
                                 &project,
                                 &ask_tx,
+                                &ev_tx,
                                 yes,
                             ),
                             AppAction::ToggleMode => {
@@ -663,6 +666,7 @@ fn handle_connect(
     host: &mut Host,
     project: &Path,
     ask_tx: &mpsc::UnboundedSender<PermissionPrompt>,
+    ev_tx: &mpsc::UnboundedSender<AgentEvent>,
     yes: bool,
 ) {
     let mut settings = host.settings.clone();
@@ -705,7 +709,7 @@ fn handle_connect(
         return;
     }
     host.settings = rambo_host::Settings::load(&host.paths);
-    host.ctx.subagent = Some(host.subagent_runner(yes));
+    host.ctx.subagent = Some(host.subagent_runner_with_progress(yes, Some(ev_tx.clone())));
     if agent.is_none() {
         *agent = Some(make_tui_agent(host, project, yes, ask_tx.clone(), app.mode));
     }
@@ -732,6 +736,7 @@ fn handle_model_save(
     app: &mut App,
     agent: &mut Option<Agent>,
     host: &mut Host,
+    ev_tx: &mpsc::UnboundedSender<AgentEvent>,
     yes: bool,
 ) {
     let mut settings = host.settings.clone();
@@ -764,7 +769,7 @@ fn handle_model_save(
         return;
     }
     host.settings = rambo_host::Settings::load(&host.paths);
-    host.ctx.subagent = Some(host.subagent_runner(yes));
+    host.ctx.subagent = Some(host.subagent_runner_with_progress(yes, Some(ev_tx.clone())));
     if let Some(a) = agent.as_mut() {
         let _ = super::configure_agent_for_role(host, ModelRole::Balanced, a);
     }
@@ -1118,6 +1123,11 @@ fn apply_agent_event(app: &mut App, session: &mut Session, ev: AgentEvent) {
             } else {
                 format!("{name} ok")
             };
+        }
+        AgentEvent::Subagent { call_id, progress } => {
+            if let Some(status) = subagent::apply(app, call_id.as_deref(), progress) {
+                app.status = status;
+            }
         }
         AgentEvent::ProviderFallback { from, to, error } => {
             app.push_system(format!("Fallback {from} → {to}: {error}"));

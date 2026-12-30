@@ -134,6 +134,23 @@ fn entry_lines(entry: &Entry) -> Vec<Line<'static>> {
                 Span::styled(entry.text.clone(), Style::new().fg(Color::Gray)),
                 Span::styled(format!("  {status}"), Style::new().fg(color)),
             ]));
+            if let Some(detail) = entry.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+                let detail_color = if detail.starts_with('✗') || status == "error" {
+                    Color::Red
+                } else if detail.starts_with('✓') {
+                    Color::Green
+                } else if status == "running" {
+                    Color::Cyan
+                } else {
+                    Color::DarkGray
+                };
+                for part in split_lines(detail) {
+                    out.push(Line::from(vec![
+                        Span::styled("      ↳ ", Style::new().fg(Color::DarkGray)),
+                        Span::styled(part.to_string(), Style::new().fg(detail_color)),
+                    ]));
+                }
+            }
         }
         EntryKind::System => {
             for part in split_lines(&text) {

@@ -16,7 +16,7 @@ pub mod subagent;
 pub mod verify;
 
 pub use config::{Paths, Settings, TrustStore};
-use rambo_agent::{Agent, Tool, ToolContext};
+use rambo_agent::{Agent, AgentEvent, Tool, ToolContext};
 use rambo_ai::Provider;
 use rambo_tools::system::{HostTool, scan_host_tools};
 use std::path::{Path, PathBuf};
@@ -143,6 +143,16 @@ impl Host {
     /// raw tools. `yes` auto-approves child permission prompts; settings
     /// `auto_approve` is honored too.
     pub fn subagent_runner(&self, yes: bool) -> Arc<dyn rambo_agent::SubagentRunner> {
+        self.subagent_runner_with_progress(yes, None)
+    }
+
+    /// Like `subagent_runner`, forwarding live child progress as
+    /// `AgentEvent::Subagent` events on `progress`.
+    pub fn subagent_runner_with_progress(
+        &self,
+        yes: bool,
+        progress: Option<tokio::sync::mpsc::UnboundedSender<AgentEvent>>,
+    ) -> Arc<dyn rambo_agent::SubagentRunner> {
         let mut base_ctx = self.ctx.clone();
         base_ctx.question = None;
         base_ctx.subagent = None;
@@ -153,6 +163,7 @@ impl Host {
             self.system_prompt(),
             base_ctx,
             yes || self.settings.auto_approve,
+            progress,
         ))
     }
 

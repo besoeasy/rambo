@@ -90,6 +90,8 @@ pub struct Entry {
     pub text: String,
     pub tool_id: Option<String>,
     pub status: Option<String>,
+    /// Live detail for tool entries (e.g. subagent activity).
+    pub detail: Option<String>,
 }
 
 pub struct SideQuestion {
@@ -1203,6 +1205,7 @@ impl App {
             text: text.into(),
             tool_id: None,
             status: None,
+            detail: None,
         });
     }
 
@@ -1212,6 +1215,7 @@ impl App {
             text: text.into(),
             tool_id: None,
             status: None,
+            detail: None,
         });
     }
 
@@ -1232,6 +1236,7 @@ impl App {
             text: name,
             tool_id: Some(id),
             status: Some("running".into()),
+            detail: None,
         });
     }
 
@@ -1251,6 +1256,7 @@ impl App {
             text: name.into(),
             tool_id: Some(id.into()),
             status: Some(status.into()),
+            detail: None,
         });
     }
 
@@ -1260,6 +1266,7 @@ impl App {
             text,
             tool_id: None,
             status: None,
+            detail: None,
         });
     }
 
@@ -1269,6 +1276,7 @@ impl App {
             text,
             tool_id: None,
             status: None,
+            detail: None,
         });
     }
 

@@ -90,6 +90,8 @@ impl SubagentModel {
 
 #[derive(Clone, Debug)]
 pub struct SubagentRequest {
+    /// Parent task tool call id, used to route live progress to its TUI entry.
+    pub call_id: Option<String>,
     pub description: String,
     pub prompt: String,
     pub mode: SubagentMode,
@@ -101,6 +103,24 @@ pub struct SubagentOutcome {
     pub summary: String,
     pub files: Vec<String>,
     pub tool_calls: usize,
+}
+
+/// Live progress emitted by a delegated subagent while it runs.
+#[derive(Clone, Debug)]
+pub enum SubagentProgress {
+    Started {
+        description: String,
+        mode: SubagentMode,
+        role: SubagentModel,
+        model: String,
+    },
+    Activity {
+        detail: String,
+    },
+    Completed {
+        ok: bool,
+        detail: Option<String>,
+    },
 }
 
 #[async_trait::async_trait]
@@ -148,6 +168,8 @@ pub struct ToolContext {
     pub terminals: Option<Arc<dyn std::any::Any + Send + Sync>>,
     /// Optional delegated-subagent runner (backed by the host/provider).
     pub subagent: Option<Arc<dyn SubagentRunner>>,
+    /// Call id of the tool currently executing (set per tool call by Agent).
+    pub current_call_id: Option<String>,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -170,6 +192,7 @@ impl ToolContext {
             question: None,
             terminals: None,
             subagent: None,
+            current_call_id: None,
         }
     }
 }
@@ -231,6 +254,8 @@ pub enum AgentEvent {
     ThinkingDelta(String),
     ToolStart { id: String, name: String, arguments: Value },
     ToolEnd { id: String, name: String, content: String, is_error: bool },
+    /// Live progress from a delegated subagent, routed by parent call id.
+    Subagent { call_id: Option<String>, progress: SubagentProgress },
     InstallRequested { tool: String, command: String },
     TurnEnd { usage: Usage },
     /// A message that should be persisted to the session transcript.
@@ -665,8 +690,10 @@ async fn execute_one(
             arguments: call.arguments.clone(),
         },
     );
+    let mut call_ctx = ctx.clone();
+    call_ctx.current_call_id = Some(call.id.clone());
     let res = match tools.iter().find(|t| t.def().name == call.name) {
-        Some(tool) => tool.execute(&call.arguments, ctx).await,
+        Some(tool) => tool.execute(&call.arguments, &call_ctx).await,
         None => ToolResult::err(format!("Tool not found: {}", call.name)),
     };
     Agent::emit(
