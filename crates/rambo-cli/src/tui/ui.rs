@@ -1,7 +1,7 @@
 //! Rendering: header, transcript, command popup, composer, footer and
 //! inline permission modal.
 
-use crate::tui::app::{AgentMode, App, ConnectStep, Entry, EntryKind, QuestionState};
+use crate::tui::app::{AgentMode, App, ConnectStep, Entry, EntryKind, QuestionState, SideQuestion};
 use crate::tui::model_wizard::ModelStep;
 use ratatui::Frame;
 use ratatui::prelude::Stylize;
@@ -17,12 +17,17 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         0
     };
+    let file_h = if app.show_file_suggestions && !app.file_suggestions.is_empty() {
+        (app.file_suggestions.len().min(8) as u16) + 2
+    } else {
+        0
+    };
     let wizard_h = app
         .model_wizard
         .as_ref()
         .map(|w| w.popup_height())
         .unwrap_or(0);
-    let popup_h = suggest_h.max(wizard_h);
+    let popup_h = suggest_h.max(file_h).max(wizard_h);
     let show_next = app.next_open
         && !app.next_actions.is_empty()
         && app.connect.is_none()
@@ -46,6 +51,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if popup_h > 0 {
         if wizard_h > 0 {
             draw_model_picker(frame, chunks[2], app);
+        } else if file_h > 0 {
+            draw_file_suggestions(frame, chunks[2], app);
         } else {
             draw_suggestions(frame, chunks[2], app);
         }
@@ -58,6 +65,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     draw_composer(frame, chunks[5], app);
     draw_footer(frame, chunks[6], app);
+    if let Some(side) = &app.side {
+        draw_side(frame, area, side);
+    }
     if let Some(p) = app.permissions.front() {
         draw_permission(frame, area, &p.tool, &p.detail);
     }
@@ -195,6 +205,30 @@ fn draw_suggestions(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
+fn draw_file_suggestions(frame: &mut Frame, area: Rect, app: &App) {
+    let visible = area.height.saturating_sub(2) as usize;
+    let start = app.selected.saturating_sub(visible.saturating_sub(1));
+    let mut lines = Vec::new();
+    for (i, path) in app.file_suggestions.iter().enumerate().skip(start).take(visible) {
+        let selected = i == app.selected;
+        let prefix = if selected { "▶ " } else { "  " };
+        let style = if selected {
+            Style::new().fg(Color::Black).bg(Color::Cyan).bold()
+        } else {
+            Style::new().fg(Color::Cyan)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(prefix, Style::new().fg(Color::Cyan)),
+            Span::styled(format!("@{path}"), style),
+        ]));
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(Color::DarkGray))
+        .title(" Files — Tab complete · Enter attach · Esc close ");
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
 fn draw_model_picker(frame: &mut Frame, area: Rect, app: &App) {
     let Some(wiz) = &app.model_wizard else {
         return;
@@ -305,6 +339,11 @@ fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
             ModelStep::Features => " /model · Features optional (comma-separated: tools,vision) ",
         };
         (t.to_string(), Color::Yellow)
+    } else if app.shell_mode {
+        (
+            " Shell — type a command · Enter run · Esc exit ".to_string(),
+            Color::Green,
+        )
     } else if app.busy {
         (" Message (running…) ".to_string(), Color::Yellow)
     } else {
@@ -320,26 +359,44 @@ fn draw_composer(frame: &mut Frame, area: Rect, app: &mut App) {
         .title(title);
     let inner = block.inner(area);
     let width = inner.width.max(1) as usize;
-    let start = if app.cursor >= width {
-        app.cursor - width + 1
+    let shell_prefix = app.shell_mode;
+    let usable_width = if shell_prefix {
+        width.saturating_sub(2).max(1)
+    } else {
+        width
+    };
+    let start = if app.cursor >= usable_width {
+        app.cursor - usable_width + 1
     } else {
         0
     };
-    let end = (start + width).min(app.input.len());
+    let end = (start + usable_width).min(app.input.len());
     let raw: String = app.input[start..end].iter().collect();
     let visible: String = if is_api_key {
         raw.chars().map(|_| '•').collect()
     } else {
         raw
     };
-    frame.render_widget(Paragraph::new(visible).block(block), area);
+    let shown = if shell_prefix {
+        format!("! {visible}")
+    } else {
+        visible
+    };
+    frame.render_widget(Paragraph::new(shown).block(block), area);
     let picker_step = app
         .model_wizard
         .as_ref()
         .map(|w| matches!(w.step, ModelStep::Role | ModelStep::PickModel))
         .unwrap_or(false);
-    if app.permissions.is_empty() && !picker_step && inner.width > 0 && inner.height > 0 {
-        let x = inner.x + app.cursor.saturating_sub(start) as u16;
+    if app.permissions.is_empty()
+        && app.side.is_none()
+        && app.question.is_none()
+        && !picker_step
+        && inner.width > 0
+        && inner.height > 0
+    {
+        let offset = app.cursor.saturating_sub(start) + if shell_prefix { 2 } else { 0 };
+        let x = inner.x + offset as u16;
         let max_x = inner.x + inner.width - 1;
         frame.set_cursor_position((x.min(max_x), inner.y));
     }
@@ -360,7 +417,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let hints = if app.connect.is_some() || app.model_wizard.is_some() {
         "↑/↓ select · Enter next · Esc cancel · Ctrl+U clear"
     } else {
-        "Enter send/steer · Alt+Enter queue · / commands · Ctrl+J jobs · Shift+Tab mode · Ctrl+X quit"
+        "Enter send · @file · ! shell · / cmds · Ctrl+J jobs · Shift+Tab mode · Ctrl+X quit"
     };
     let tok_color = if app.input_tokens + app.output_tokens > 0 {
         Color::Cyan
@@ -384,6 +441,60 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
         Span::styled(hints, Style::new().fg(Color::DarkGray)),
     ]);
     frame.render_widget(Paragraph::new(line), area);
+}
+
+fn draw_side(frame: &mut Frame, area: Rect, side: &SideQuestion) {
+    let width = area.width.saturating_sub(8).clamp(40, 88);
+    let height = area.height.saturating_sub(6).clamp(8, 18).min(area.height);
+    let x = area.x + (area.width.saturating_sub(width)) / 2;
+    let y = area.y + (area.height.saturating_sub(height)) / 2;
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(Color::Cyan).bold())
+        .title(" Side question — Esc close · c copy · ↑/↓ scroll ");
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    lines.push(Line::from(Span::styled(
+        format!("Q: {}", side.question),
+        Style::new().fg(Color::White).bold(),
+    )));
+    lines.push(Line::raw(""));
+    if let Some(err) = &side.error {
+        lines.push(Line::from(Span::styled(
+            format!("Error: {err}"),
+            Style::new().fg(Color::Red),
+        )));
+    } else if side.answer.is_empty() {
+        if side.loading {
+            lines.push(Line::from(Span::styled(
+                "Thinking…",
+                Style::new().fg(Color::Yellow),
+            )));
+        } else {
+            lines.push(Line::from(Span::styled(
+                "(no answer)",
+                Style::new().fg(Color::DarkGray),
+            )));
+        }
+    } else {
+        for part in side.answer.split('\n') {
+            lines.push(Line::from(part.to_string()));
+        }
+        if side.loading {
+            lines.push(Line::from(Span::styled(
+                "…",
+                Style::new().fg(Color::Yellow),
+            )));
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false })
+            .scroll((side.scroll.min(u16::MAX as usize) as u16, 0)),
+        rect,
+    );
 }
 
 fn draw_permission(frame: &mut Frame, area: Rect, tool: &str, detail: &str) {

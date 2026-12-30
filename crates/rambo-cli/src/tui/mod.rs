@@ -2,9 +2,12 @@
 //! completion and inline permission prompts.
 
 mod app;
+mod attachments;
+mod btw;
 mod commands;
 mod model_wizard;
 mod next_actions;
+mod shell;
 mod ui;
 
 use app::{AgentMode, App, AppAction, ConnectInfo, PermissionPrompt, QuestionPrompt};
@@ -152,6 +155,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     let model = model_label(&host);
     let mut app = App::new(
         project.display().to_string(),
+        project.clone(),
         model,
         session_label(&session),
         catalog,
@@ -171,6 +175,8 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     host.ctx.question = Some(Arc::new(TuiQuestionProvider { tx: question_tx }));
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Agent>();
+    let (shell_tx, mut shell_rx) = mpsc::unbounded_channel::<shell::ShellResult>();
+    let (side_tx, mut side_rx) = mpsc::unbounded_channel::<btw::SideEvent>();
 
     let mut agent = Some(make_tui_agent(&host, &project, yes, ask_tx.clone(), app.mode));
     let mut active_turn: Option<ActiveTurn> = None;
@@ -214,6 +220,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &ev_tx,
                                 &done_tx,
                                 &mut active_turn,
+                                &side_tx,
                                 yes,
                             ).await,
                             AppAction::SubmitQueued(text) => handle_submit(
@@ -228,6 +235,7 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                 &ev_tx,
                                 &done_tx,
                                 &mut active_turn,
+                                &side_tx,
                                 yes,
                             ).await,
                             AppAction::ModelSaved(info) => handle_model_save(
@@ -268,6 +276,16 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                                     }
                                 }
                             }
+                            AppAction::Shell(cmd) => {
+                                app.push_user(format!("! {cmd}"));
+                                app.status = format!("Running !{cmd}");
+                                let tx = shell_tx.clone();
+                                let dir = project.clone();
+                                tokio::spawn(async move {
+                                    let res = shell::run(dir, cmd).await;
+                                    let _ = tx.send(res);
+                                });
+                            }
                             AppAction::None | AppAction::Quit => {}
                         }
                     }
@@ -277,6 +295,8 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
                     None => break,
                 }
             }
+            Some(res) = shell_rx.recv() => apply_shell_result(&mut app, &mut session, res),
+            Some(ev) = side_rx.recv() => app.apply_side_event(ev),
             Some(ev) = ev_rx.recv() => apply_agent_event(&mut app, &mut session, ev),
             Some(req) = ask_rx.recv() => app.enqueue_permission(req),
             Some(q) = question_rx.recv() => app.enqueue_question(q),
@@ -334,6 +354,7 @@ async fn handle_submit(
     ev_tx: &mpsc::UnboundedSender<AgentEvent>,
     done_tx: &mpsc::UnboundedSender<Agent>,
     active_turn: &mut Option<ActiveTurn>,
+    side_tx: &mpsc::UnboundedSender<btw::SideEvent>,
     yes: bool,
 ) {
     if let Some((name, args)) = commands::parse_slash(&text) {
@@ -419,6 +440,42 @@ async fn handle_submit(
                 app.start_model_wizard(provider.name, models, existing);
                 return;
             }
+            "btw" | "side" => {
+                let question = args.trim();
+                if question.is_empty() {
+                    app.push_system("Usage: /btw <question> — ask a side question about this conversation".into());
+                    return;
+                }
+                if !host.settings.has_provider() {
+                    app.push_system("No provider configured. Run /connect first.".into());
+                    return;
+                }
+                if !host.settings.has_model() {
+                    app.push_system("No model selected. Run /model to choose one.".into());
+                    return;
+                }
+                let expanded = match attachments::expand(project, question) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        app.push_error(e);
+                        return;
+                    }
+                };
+                let id = app.start_side(question.to_string());
+                if let Err(e) = btw::spawn_side_question(
+                    host,
+                    session,
+                    agent.as_ref(),
+                    expanded,
+                    id,
+                    side_tx.clone(),
+                ) {
+                    app.side = None;
+                    app.status = if app.busy { "Thinking…".into() } else { "Ready".into() };
+                    app.push_error(e);
+                }
+                return;
+            }
             "build" | "plan" => {
                 let mode = if name == "plan" {
                     AgentMode::Plan
@@ -432,8 +489,15 @@ async fn handle_submit(
                     return;
                 }
                 let task = args.trim().to_string();
+                let prompt = match attachments::expand(project, &task) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        app.push_error(e);
+                        return;
+                    }
+                };
                 start_turn(
-                    app, agent, session, host, ev_tx, done_tx, active_turn, task.clone(), task,
+                    app, agent, session, host, ev_tx, done_tx, active_turn, task, prompt,
                 );
                 return;
             }
@@ -481,6 +545,13 @@ async fn handle_submit(
             _ => {
                 if let Some(template) = &cmd.template {
                     let prompt = rambo_host::prompts::expand(template, args);
+                    let prompt = match attachments::expand(project, &prompt) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            app.push_error(e);
+                            return;
+                        }
+                    };
                     if app.busy {
                         send_busy(text, prompt, queued, app, session, active_turn);
                     } else {
@@ -493,11 +564,18 @@ async fn handle_submit(
             }
         }
     }
+    let prompt = match attachments::expand(project, &text) {
+        Ok(v) => v,
+        Err(e) => {
+            app.push_error(e);
+            return;
+        }
+    };
     if app.busy {
-        send_busy(text.clone(), text, queued, app, session, active_turn);
+        send_busy(text.clone(), prompt, queued, app, session, active_turn);
     } else {
         start_turn(
-            app, agent, session, host, ev_tx, done_tx, active_turn, text.clone(), text,
+            app, agent, session, host, ev_tx, done_tx, active_turn, text.clone(), prompt,
         );
     }
 }
@@ -751,6 +829,30 @@ fn start_turn(
             .await;
         let _ = done.send(a);
     });
+}
+
+fn apply_shell_result(app: &mut App, session: &mut Session, res: shell::ShellResult) {
+    let output = res.output.trim_end().to_string();
+    if res.success {
+        if output.is_empty() {
+            app.push_system("(no output)".into());
+        } else {
+            app.push_system(output.clone());
+        }
+    } else if output.is_empty() {
+        app.push_error(format!("exit code {}", res.exit_code));
+    } else {
+        app.push_error(format!("exit code {}: {output}", res.exit_code));
+    }
+    let stored = if output.is_empty() {
+        format!("Shell command: `{}`\nExit code: {}\nOutput: (no output)", res.command, res.exit_code)
+    } else {
+        format!("Shell command: `{}`\nExit code: {}\nOutput:\n{output}", res.command, res.exit_code)
+    };
+    let _ = session.append_message(Message::User { content: stored });
+    if !app.busy {
+        app.status = "Ready".into();
+    }
 }
 
 fn push_help(app: &mut App) {

@@ -1,10 +1,15 @@
 //! TUI state, key handling, transcript bookkeeping and slash suggestions.
 
+use crate::tui::attachments;
+use crate::tui::btw::SideEvent;
 use crate::tui::commands::{self, CommandItem};
 use crate::tui::model_wizard::{ModelSaveInfo, ModelWizard};
 use rambo_agent::{QuestionAnswer, QuestionRequest};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::VecDeque;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use tokio::sync::oneshot;
 
 pub struct PermissionPrompt {
@@ -86,6 +91,15 @@ pub struct Entry {
     pub status: Option<String>,
 }
 
+pub struct SideQuestion {
+    pub id: u64,
+    pub question: String,
+    pub answer: String,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub scroll: usize,
+}
+
 pub enum AppAction {
     None,
     Submit(String),
@@ -95,11 +109,13 @@ pub enum AppAction {
     ToggleMode,
     RefreshJobs,
     KillJob,
+    Shell(String),
     Quit,
 }
 
 pub struct App {
     pub project: String,
+    pub project_dir: PathBuf,
     pub model: String,
     pub session: String,
     pub commands: Vec<CommandItem>,
@@ -109,6 +125,11 @@ pub struct App {
     pub suggestions: Vec<CommandItem>,
     pub selected: usize,
     pub show_suggestions: bool,
+    pub file_suggestions: Vec<String>,
+    pub show_file_suggestions: bool,
+    pub shell_mode: bool,
+    pub side: Option<SideQuestion>,
+    pub side_seq: u64,
     pub busy: bool,
     pub status: String,
     pub scroll_back: usize,
@@ -131,9 +152,16 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(project: String, model: String, session: String, commands: Vec<CommandItem>) -> Self {
+    pub fn new(
+        project: String,
+        project_dir: PathBuf,
+        model: String,
+        session: String,
+        commands: Vec<CommandItem>,
+    ) -> Self {
         let mut app = Self {
             project,
+            project_dir,
             model,
             session,
             commands,
@@ -143,6 +171,11 @@ impl App {
             suggestions: Vec::new(),
             selected: 0,
             show_suggestions: false,
+            file_suggestions: Vec::new(),
+            show_file_suggestions: false,
+            shell_mode: false,
+            side: None,
+            side_seq: 0,
             busy: false,
             status: "Ready".into(),
             scroll_back: 0,
@@ -163,7 +196,7 @@ impl App {
             jobs: Vec::new(),
             should_quit: false,
         };
-        app.push_system("Type a prompt, or / for commands. Tab completes, Ctrl+X exits.".into());
+        app.push_system("Type a prompt, / for commands, @ for files, or ! for shell. Tab completes, Ctrl+X exits.".into());
         app
     }
 
@@ -235,7 +268,65 @@ impl App {
         self.input.iter().collect()
     }
 
+    fn clear_suggestions(&mut self) {
+        self.suggestions.clear();
+        self.show_suggestions = false;
+        self.file_suggestions.clear();
+        self.show_file_suggestions = false;
+        self.selected = 0;
+    }
+
+    fn has_active_suggestions(&self) -> bool {
+        (self.show_suggestions && !self.suggestions.is_empty())
+            || (self.show_file_suggestions && !self.file_suggestions.is_empty())
+    }
+
+    fn active_suggestion_len(&self) -> usize {
+        if self.show_file_suggestions {
+            self.file_suggestions.len()
+        } else {
+            self.suggestions.len()
+        }
+    }
+
+    /// Return (start char index, token) for the word under the cursor when it
+    /// begins with `@`.
+    fn active_at_token(&self) -> Option<(usize, String)> {
+        let mut start = self.cursor;
+        while start > 0 && !self.input[start - 1].is_whitespace() {
+            start -= 1;
+        }
+        if start >= self.cursor {
+            return None;
+        }
+        let token: String = self.input[start..self.cursor].iter().collect();
+        if token.starts_with('@') {
+            Some((start, token))
+        } else {
+            None
+        }
+    }
+
     fn refresh_suggestions(&mut self) {
+        self.clear_suggestions();
+        if self.shell_mode {
+            return;
+        }
+        if let Some((_, token)) = self.active_at_token() {
+            if let Some(rest) = token.strip_prefix('@') {
+                if rest.contains('#') {
+                    return;
+                }
+                let query = rest;
+                let items = attachments::suggest_files(&self.project_dir, query, 12);
+                if !items.is_empty() {
+                    self.file_suggestions = items;
+                    self.show_file_suggestions = true;
+                    self.selected = 0;
+                    return;
+                }
+            }
+        }
         let input = self.input_string();
         self.suggestions = commands::completions(&self.commands, &input);
         self.show_suggestions = !self.suggestions.is_empty();
@@ -243,6 +334,23 @@ impl App {
     }
 
     fn accept_suggestion(&mut self, trailing_space: bool) {
+        if self.show_file_suggestions && !self.file_suggestions.is_empty() {
+            let Some((start, _)) = self.active_at_token() else {
+                return;
+            };
+            let Some(path) = self.file_suggestions.get(self.selected).cloned() else {
+                return;
+            };
+            let mut insert: Vec<char> = format!("@{path}").chars().collect();
+            if trailing_space {
+                insert.push(' ');
+            }
+            let inserted = insert.len();
+            self.input.splice(start..self.cursor, insert);
+            self.cursor = start + inserted;
+            self.clear_suggestions();
+            return;
+        }
         if let Some(cmd) = self.suggestions.get(self.selected).cloned() {
             let mut text = format!("/{}", cmd.name);
             if trailing_space {
@@ -250,9 +358,7 @@ impl App {
             }
             self.input = text.chars().collect();
             self.cursor = self.input.len();
-            self.suggestions.clear();
-            self.show_suggestions = false;
-            self.selected = 0;
+            self.clear_suggestions();
         }
     }
 
@@ -261,11 +367,28 @@ impl App {
         if text.is_empty() {
             return AppAction::None;
         }
+        let shell_cmd = if self.shell_mode {
+            Some(text.clone())
+        } else {
+            text.strip_prefix('!').map(|rest| rest.trim().to_string())
+        };
+        if let Some(cmd) = shell_cmd {
+            self.input.clear();
+            self.cursor = 0;
+            self.clear_suggestions();
+            self.shell_mode = false;
+            self.auto_scroll = true;
+            self.scroll_back = 0;
+            if cmd.is_empty() {
+                self.shell_mode = true;
+                self.status = "Shell: type a command (Enter run · Esc exit)".into();
+                return AppAction::None;
+            }
+            return AppAction::Shell(cmd);
+        }
         self.input.clear();
         self.cursor = 0;
-        self.suggestions.clear();
-        self.show_suggestions = false;
-        self.selected = 0;
+        self.clear_suggestions();
         self.auto_scroll = true;
         self.scroll_back = 0;
         if queued {
@@ -308,24 +431,31 @@ impl App {
         if self.question.is_some() {
             return self.handle_question_key(key);
         }
+        if !self.permissions.is_empty() {
+            return self.handle_permission_key(key);
+        }
+        if self.side.is_some() {
+            return self.handle_side_key(key);
+        }
         if self.jobs_open {
             return self.handle_jobs_key(key);
         }
         if self.next_selected.is_some() {
             return self.handle_next_key(key);
         }
-        if !self.permissions.is_empty() {
-            return self.handle_permission_key(key);
-        }
         match key.code {
+            KeyCode::Enter if self.shell_mode => {
+                let text = self.input_string();
+                self.submit_text(text, false)
+            }
             KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => {
-                if self.show_suggestions && !self.suggestions.is_empty() {
+                if self.has_active_suggestions() {
                     self.accept_suggestion(false);
                 }
                 let text = self.input_string();
                 self.submit_text(text, true)
             }
-            KeyCode::Enter if self.show_suggestions && !self.suggestions.is_empty() => {
+            KeyCode::Enter if self.has_active_suggestions() => {
                 self.accept_suggestion(false);
                 let text = self.input_string();
                 self.submit_text(text, false)
@@ -335,7 +465,7 @@ impl App {
                 self.submit_text(text, false)
             }
             KeyCode::Tab => {
-                if self.show_suggestions {
+                if self.has_active_suggestions() {
                     self.accept_suggestion(true);
                 } else if self.input.is_empty() {
                     return AppAction::ToggleMode;
@@ -344,11 +474,14 @@ impl App {
             }
             KeyCode::BackTab => AppAction::ToggleMode,
             KeyCode::Up => {
-                if self.show_suggestions && !self.suggestions.is_empty() {
-                    if self.selected == 0 {
-                        self.selected = self.suggestions.len() - 1;
-                    } else {
-                        self.selected -= 1;
+                if self.has_active_suggestions() {
+                    let len = self.active_suggestion_len();
+                    if len > 0 {
+                        self.selected = if self.selected == 0 {
+                            len - 1
+                        } else {
+                            self.selected - 1
+                        };
                     }
                 } else {
                     self.scroll_back = self.scroll_back.saturating_add(3);
@@ -357,8 +490,11 @@ impl App {
                 AppAction::None
             }
             KeyCode::Down => {
-                if self.show_suggestions && !self.suggestions.is_empty() {
-                    self.selected = (self.selected + 1) % self.suggestions.len();
+                if self.has_active_suggestions() {
+                    let len = self.active_suggestion_len();
+                    if len > 0 {
+                        self.selected = (self.selected + 1) % len;
+                    }
                 } else if self.scroll_back > 0 {
                     self.scroll_back = self.scroll_back.saturating_sub(3);
                     if self.scroll_back == 0 {
@@ -380,8 +516,14 @@ impl App {
                 AppAction::None
             }
             KeyCode::Esc => {
-                if self.show_suggestions {
-                    self.show_suggestions = false;
+                if self.shell_mode {
+                    self.shell_mode = false;
+                    self.input.clear();
+                    self.cursor = 0;
+                    self.clear_suggestions();
+                    self.status = "Ready".into();
+                } else if self.has_active_suggestions() {
+                    self.clear_suggestions();
                 } else {
                     self.auto_scroll = true;
                     self.scroll_back = 0;
@@ -395,6 +537,12 @@ impl App {
                 AppAction::None
             }
             KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) && !key.modifiers.contains(KeyModifiers::ALT) => {
+                if c == '!' && self.input.is_empty() && self.cursor == 0 && !self.shell_mode {
+                    self.shell_mode = true;
+                    self.clear_suggestions();
+                    self.status = "Shell: type a command (Enter run · Esc exit)".into();
+                    return AppAction::None;
+                }
                 self.input.insert(self.cursor, c);
                 self.cursor += 1;
                 self.refresh_suggestions();
@@ -646,6 +794,89 @@ impl App {
         }
     }
 
+    fn handle_side_key(&mut self, key: KeyEvent) -> AppAction {
+        match key.code {
+            KeyCode::Esc => {
+                self.side = None;
+                self.status = if self.busy {
+                    "Thinking…".into()
+                } else {
+                    "Ready".into()
+                };
+            }
+            KeyCode::Up => {
+                if let Some(s) = self.side.as_mut() {
+                    s.scroll = s.scroll.saturating_sub(1);
+                }
+            }
+            KeyCode::Down => {
+                if let Some(s) = self.side.as_mut() {
+                    s.scroll = s.scroll.saturating_add(1);
+                }
+            }
+            KeyCode::PageUp => {
+                if let Some(s) = self.side.as_mut() {
+                    s.scroll = s.scroll.saturating_sub(8);
+                }
+            }
+            KeyCode::PageDown => {
+                if let Some(s) = self.side.as_mut() {
+                    s.scroll = s.scroll.saturating_add(8);
+                }
+            }
+            KeyCode::Char('c') => {
+                let answer = self
+                    .side
+                    .as_ref()
+                    .map(|s| s.answer.clone())
+                    .unwrap_or_default();
+                if answer.trim().is_empty() {
+                    return AppAction::None;
+                }
+                if copy_to_clipboard(&answer) {
+                    self.status = "Copied side answer".into();
+                } else {
+                    self.push_system("No clipboard tool found (wl-copy, xclip, or xsel).".into());
+                }
+            }
+            _ => {}
+        }
+        AppAction::None
+    }
+
+    pub fn start_side(&mut self, question: String) -> u64 {
+        self.side_seq = self.side_seq.wrapping_add(1).max(1);
+        let id = self.side_seq;
+        self.side = Some(SideQuestion {
+            id,
+            question,
+            answer: String::new(),
+            loading: true,
+            error: None,
+            scroll: 0,
+        });
+        self.status = "Side question…".into();
+        id
+    }
+
+    pub fn apply_side_event(&mut self, ev: SideEvent) {
+        let Some(side) = self.side.as_mut() else { return };
+        match ev {
+            SideEvent::Delta { id, text } if id == side.id => side.answer.push_str(&text),
+            SideEvent::Error { id, message } if id == side.id => {
+                side.error = Some(message);
+                side.loading = false;
+            }
+            SideEvent::Done { id } if id == side.id => {
+                side.loading = false;
+                if !self.busy {
+                    self.status = "Side question ready — Esc close".into();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn handle_next_key(&mut self, key: KeyEvent) -> AppAction {
         match key.code {
             KeyCode::Esc => {
@@ -838,6 +1069,9 @@ impl App {
     }
 
     pub fn handle_paste(&mut self, text: &str) {
+        if self.side.is_some() {
+            return;
+        }
         let cleaned = text.replace(['\r', '\n'], " ");
         if let Some(state) = self.question.as_mut() {
             if state.custom_mode {
@@ -941,4 +1175,29 @@ impl App {
     pub fn enqueue_permission(&mut self, p: PermissionPrompt) {
         self.permissions.push_back(p);
     }
+}
+
+fn copy_to_clipboard(text: &str) -> bool {
+    let tools: [(&str, &[&str]); 3] = [
+        ("wl-copy", &[]),
+        ("xclip", &["-selection", "clipboard"]),
+        ("xsel", &["--clipboard", "--input"]),
+    ];
+    for (cmd, args) in tools {
+        if let Ok(mut child) = Command::new(cmd)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if child.wait().map(|s| s.success()).unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
 }
