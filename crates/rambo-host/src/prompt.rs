@@ -25,10 +25,9 @@ Precedence: harness-enforced safety (permissions, file marks, snapshots) cannot 
 4. Anything over 500 lines becomes a module or component. Split proactively by responsibility.
 
 ## After every edit or completed task
-- End your response with a numbered list of exactly 3 concrete next actions, using `1.`, `2.`, `3.`:
+- End your response with a numbered list of exactly 2 concrete next actions, using `1.`, `2.`:
   1. Verify or test the change.
-  2. Review the diff, split files over 500 lines, or check logs.
-  3. Commit, restart the service, or ask the user the next decision.
+  2. Review the diff, commit, or ask the user the next decision.
 - Keep each item to one short, actionable line.
 
 ## Style
@@ -151,5 +150,5 @@ fn discover_context_files(project: &Path) -> String {
 
 /// Append the after-edit reminder to tool results / final assistant outputs.
 pub fn after_edit_suggestions() -> &'static str {
-    "Suggested next actions:\n1. Verify with tests/build.\n2. Review the diff and split files over 500 lines.\n3. Commit changes or restart the service."
+    "Suggested next actions:\n1. Verify with tests/build.\n2. Review the diff and commit changes."
 }

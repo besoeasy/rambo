@@ -684,7 +684,7 @@ impl App {
                 self.status = "Ready".into();
                 AppAction::Submit(action)
             }
-            KeyCode::Char(c @ '1'..='3') => {
+            KeyCode::Char(c @ '1'..='2') => {
                 let idx = (c as u8 - b'1') as usize;
                 if idx < self.next_actions.len() {
                     self.next_selected = Some(idx);

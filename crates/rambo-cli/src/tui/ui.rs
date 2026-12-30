@@ -28,7 +28,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         && app.connect.is_none()
         && app.model_wizard.is_none()
         && app.question.is_none();
-    let next_h = if show_next { 5 } else { 0 };
+    let next_h = if show_next { 4 } else { 0 };
     let jobs_h = if app.jobs_open { (app.jobs.len().min(6) as u16 + 2).max(4) } else { 0 };
     let chunks = Layout::vertical([
         Constraint::Length(1),
@@ -225,7 +225,7 @@ fn draw_model_picker(frame: &mut Frame, area: Rect, app: &App) {
 
 fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App) {
     let mut lines = Vec::new();
-    for (i, action) in app.next_actions.iter().take(3).enumerate() {
+    for (i, action) in app.next_actions.iter().take(2).enumerate() {
         let selected = app.next_selected == Some(i);
         let (num_style, text_style, prefix) = if selected {
             (

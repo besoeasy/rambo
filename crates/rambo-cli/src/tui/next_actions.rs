@@ -1,4 +1,4 @@
-//! Parse the trailing 3 numbered next-action suggestions from an assistant
+//! Parse the trailing 2 numbered next-action suggestions from an assistant
 //! response so the TUI can show them in a dedicated panel above the composer.
 
 fn parse_numbered(line: &str) -> Option<(u8, String)> {
@@ -42,7 +42,7 @@ pub fn extract_next_actions(text: &str) -> (String, Vec<String>) {
     let Some((last_n, _)) = parse_numbered(lines[last_nonempty]) else {
         return (text.to_string(), Vec::new());
     };
-    if !(1..=3).contains(&last_n) {
+    if !(1..=2).contains(&last_n) {
         return (text.to_string(), Vec::new());
     }
     let mut collected: Vec<String> = Vec::new();
@@ -101,21 +101,18 @@ mod tests {
 
     #[test]
     fn extracts_trailing_numbered_list_with_heading() {
-        let text = "Updated file.\n\nNext actions:\n1. Run tests\n2. Review diff\n3. Commit changes\n";
+        let text = "Updated file.\n\nNext actions:\n1. Run tests\n2. Review diff\n";
         let (body, actions) = extract_next_actions(text);
         assert_eq!(body, "Updated file.");
-        assert_eq!(
-            actions,
-            vec!["Run tests", "Review diff", "Commit changes"]
-        );
+        assert_eq!(actions, vec!["Run tests", "Review diff"]);
     }
 
     #[test]
     fn handles_bold_and_no_heading() {
-        let text = "Done.\n1. **Verify** build\n2. Check logs\n3. Push";
+        let text = "Done.\n1. **Verify** build\n2. Check logs";
         let (body, actions) = extract_next_actions(text);
         assert_eq!(body, "Done.");
-        assert_eq!(actions, vec!["Verify build", "Check logs", "Push"]);
+        assert_eq!(actions, vec!["Verify build", "Check logs"]);
     }
 
     #[test]
