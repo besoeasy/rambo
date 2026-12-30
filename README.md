@@ -1,10 +1,6 @@
 <div align="center">
 
-# Rambo
-
-**Your Linux AI agent. Bring your own provider.**
-
-Built from scratch in Rust · Linux first · Open source & free
+<img src="assets/hero.png" alt="Rambo — Your Linux AI agent. Built from scratch in Rust, Linux first, Podman clean, bring your own provider." width="100%">
 
 </div>
 
@@ -33,6 +29,8 @@ rambo
 ```
 
 Run `/connect` to add a provider, `/model` to choose models, then describe your task.
+
+<img src="assets/tui.png" alt="Rambo TUI showing read, edit, and bash tool calls, a markdown answer with code block, next actions panel, and composer" width="100%">
 
 ## More
 

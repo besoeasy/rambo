@@ -157,7 +157,7 @@ pub fn draw_footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     let hints = footer_hints(app, busy);
     let hint = hints
         .iter()
-        .find(|h| width(h) <= gap.saturating_sub(3))
+        .find(|h| width(h) <= gap.saturating_sub(5))
         .copied()
         .unwrap_or("");
     if !hint.is_empty() {
