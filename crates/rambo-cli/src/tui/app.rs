@@ -160,6 +160,8 @@ pub struct App {
     pub jobs_selected: usize,
     pub jobs: Vec<rambo_tools::terminal::TerminalSessionInfo>,
     pub should_quit: bool,
+    /// Frame counter used for spinners and other lightweight animations.
+    pub tick: u64,
 }
 
 impl App {
@@ -208,6 +210,7 @@ impl App {
             jobs_selected: 0,
             jobs: Vec::new(),
             should_quit: false,
+            tick: 0,
         };
         app.push_system("Type a prompt, / for commands, @ for files, or ! for shell. Tab completes, Ctrl+X exits.".into());
         app

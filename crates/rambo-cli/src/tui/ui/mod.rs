@@ -1,0 +1,210 @@
+//! Rendering: header, transcript, command popups, composer, footer and modal
+//! overlays.
+
+mod chrome;
+mod markdown;
+mod overlays;
+mod panels;
+mod theme;
+mod transcript;
+
+use crate::tui::app::App;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout};
+use theme::Theme;
+
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let area = frame.area();
+    let theme = Theme::detect();
+    let suggest_h = if app.show_suggestions && !app.suggestions.is_empty() {
+        (app.suggestions.len().min(8) as u16) + 2
+    } else {
+        0
+    };
+    let file_h = if app.show_file_suggestions && !app.file_suggestions.is_empty() {
+        (app.file_suggestions.len().min(8) as u16) + 2
+    } else {
+        0
+    };
+    let wizard_h = app
+        .model_wizard
+        .as_ref()
+        .map(|w| w.popup_height())
+        .unwrap_or(0);
+    let popup_h = suggest_h.max(file_h).max(wizard_h);
+    let show_next = app.next_open
+        && !app.next_actions.is_empty()
+        && app.connect.is_none()
+        && app.model_wizard.is_none()
+        && app.question.is_none();
+    let next_h = if show_next { 4 } else { 0 };
+    let jobs_h = if app.jobs_open {
+        (app.jobs.len().min(6) as u16 + 2).max(4)
+    } else {
+        0
+    };
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(popup_h),
+        Constraint::Length(next_h),
+        Constraint::Length(jobs_h),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .split(area);
+
+    chrome::draw_header(frame, chunks[0], app, &theme);
+    transcript::draw(frame, chunks[1], app, &theme);
+    if popup_h > 0 {
+        if wizard_h > 0 {
+            panels::draw_model_picker(frame, chunks[2], app, &theme);
+        } else if file_h > 0 {
+            panels::draw_file_suggestions(frame, chunks[2], app, &theme);
+        } else {
+            panels::draw_suggestions(frame, chunks[2], app, &theme);
+        }
+    }
+    if next_h > 0 {
+        panels::draw_next_actions(frame, chunks[3], app, &theme);
+    }
+    if jobs_h > 0 {
+        panels::draw_jobs(frame, chunks[4], app, &theme);
+    }
+    chrome::draw_composer(frame, chunks[5], app, &theme);
+    chrome::draw_footer(frame, chunks[6], app, &theme);
+    if let Some(picker) = &app.session_picker {
+        overlays::draw_session_picker(frame, area, app, picker, &theme);
+    }
+    if let Some(side) = &app.side {
+        overlays::draw_side(frame, area, side, &theme);
+    }
+    if let Some(p) = app.permissions.front() {
+        let queued = app.permissions.len().saturating_sub(1);
+        overlays::draw_permission(frame, area, &p.tool, &p.detail, queued, &theme);
+    }
+    if let Some(q) = &app.question {
+        overlays::draw_question(frame, area, q, &theme);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::app::App;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn sample_app() -> App {
+        let mut app = App::new(
+            "/home/tester/projects/rambo".into(),
+            "/home/tester/projects/rambo".into(),
+            "gpt-4.1-mini".into(),
+            "session-a1b2".into(),
+            Vec::new(),
+        );
+        app.tick = 3;
+        app.input = "Fix the failing test".chars().collect();
+        app.cursor = app.input.len();
+        app.set_usage(12_400, 1_230);
+        app.push_user("Fix the failing test");
+        app.push_tool_start("t1".into(), "read src/lib.rs".into());
+        app.push_tool_end("t1", "read src/lib.rs", false);
+        app.push_assistant(
+            "## Summary\n\n- Updated **parser** with `cargo test`\n- Verified `src/lib.rs`\n\n```rust\nfn main() {}\n```",
+        );
+        app.push_error("Sample error".into());
+        app.push_system("Sample note".into());
+        app
+    }
+
+    fn screen(terminal: &Terminal<TestBackend>) -> String {
+        let buf = terminal.backend().buffer();
+        let mut out = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                out.push_str(buf.cell((x, y)).map(|c| c.symbol()).unwrap_or(" "));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn renders_full_layout_and_content() {
+        let mut app = sample_app();
+        let backend = TestBackend::new(110, 32);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let text = screen(&terminal);
+        assert!(text.contains("Rambo"));
+        assert!(text.contains("BUILD"));
+        assert!(text.contains("Fix the failing test"));
+        assert!(text.contains("Summary"));
+        assert!(text.contains("parser"));
+        assert!(text.contains("fn main()"));
+        assert!(text.contains("Sample error"));
+        assert!(text.contains("Ask Rambo") || text.contains("Message"));
+    }
+
+    #[test]
+    fn renders_overlays_and_popups() {
+        let mut app = sample_app();
+        app.show_suggestions = true;
+        app.suggestions = vec![crate::tui::commands::CommandItem {
+            name: "help".into(),
+            description: "Show available commands".into(),
+            template: None,
+        }];
+        app.next_actions = vec!["Run tests".into(), "Review diff".into()];
+        app.next_open = true;
+        app.next_selected = Some(0);
+        app.jobs_open = true;
+        let backend = TestBackend::new(100, 34);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let text = screen(&terminal);
+        assert!(text.contains("Commands"));
+        assert!(text.contains("Next actions"));
+        assert!(text.contains("Run tests"));
+        assert!(text.contains("Jobs"));
+    }
+
+    #[test]
+    fn renders_tiny_and_narrow_terminals_without_panicking() {
+        for (w, h) in [(1, 1), (8, 5), (20, 8), (40, 12)] {
+            let mut app = sample_app();
+            app.side = Some(crate::tui::app::SideQuestion {
+                id: 1,
+                question: "why?".into(),
+                answer: "because".into(),
+                loading: false,
+                error: None,
+                scroll: 0,
+            });
+            app.question = Some(crate::tui::app::QuestionState {
+                prompt: crate::tui::app::QuestionPrompt {
+                    request: rambo_agent::QuestionRequest {
+                        header: "Pick".into(),
+                        question: "Which option?".into(),
+                        options: vec![rambo_agent::QuestionOption {
+                            label: "A".into(),
+                            description: "first".into(),
+                        }],
+                        multiple: false,
+                        allow_custom: true,
+                    },
+                    respond: tokio::sync::oneshot::channel().0,
+                },
+                selected: 0,
+                checked: vec![false],
+                custom_mode: false,
+                custom_input: Vec::new(),
+                custom_cursor: 0,
+            });
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).unwrap();
+            terminal.draw(|f| draw(f, &mut app)).unwrap();
+        }
+    }
+}

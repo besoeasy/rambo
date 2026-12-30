@@ -215,8 +215,10 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
     terminal.clear()?;
     let mut events = EventStream::new();
     let mut result: io::Result<()> = Ok(());
+    let mut last_job_check = std::time::Instant::now();
 
     loop {
+        app.tick = app.tick.wrapping_add(1);
         if let Err(e) = terminal.draw(|f| ui::draw(f, &mut app)) {
             result = Err(e);
             break;
@@ -224,9 +226,14 @@ pub async fn run(project: Option<PathBuf>, session_path: Option<PathBuf>, yes: b
         if app.should_quit {
             break;
         }
+        let animating = app.busy || app.side.as_ref().is_some_and(|s| s.loading);
+        let wait_ms = if animating { 110 } else { 900 };
         tokio::select! {
-            _ = tokio::time::sleep(std::time::Duration::from_millis(1000)) => {
-                notify_job_exits(&mut app, &host, &mut seen_jobs);
+            _ = tokio::time::sleep(std::time::Duration::from_millis(wait_ms)) => {
+                if last_job_check.elapsed() >= std::time::Duration::from_millis(900) {
+                    notify_job_exits(&mut app, &host, &mut seen_jobs);
+                    last_job_check = std::time::Instant::now();
+                }
             }
             maybe = events.next() => {
                 match maybe {
