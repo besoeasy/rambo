@@ -20,7 +20,7 @@ Base URL (default): `http://127.0.0.1:7337`
 ## Endpoints
 
 ### Health
-- `GET /health` → `{ "ok": true, "name": "rambo" }`
+- `GET /health` → `{ "ok": true, "name": "rambo", "version": "0.YYMM.Z" }`
 
 ### Config
 - `GET /config` → current config (model/base_url/has_api_key/auto_approve/providers)

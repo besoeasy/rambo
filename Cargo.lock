@@ -1248,7 +1248,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rambo-agent"
-version = "1.2612.42460"
+version = "0.2612.42460"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "rambo-ai"
-version = "1.2612.42460"
+version = "0.2612.42460"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1274,7 +1274,7 @@ dependencies = [
 
 [[package]]
 name = "rambo-cli"
-version = "1.2612.42460"
+version = "0.2612.42460"
 dependencies = [
  "async-trait",
  "axum",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "rambo-host"
-version = "1.2612.42460"
+version = "0.2612.42460"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1315,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "rambo-session"
-version = "1.2612.42460"
+version = "0.2612.42460"
 dependencies = [
  "chrono",
  "rambo-ai",
@@ -1327,7 +1327,7 @@ dependencies = [
 
 [[package]]
 name = "rambo-tools"
-version = "1.2612.42460"
+version = "0.2612.42460"
 dependencies = [
  "async-trait",
  "globset",

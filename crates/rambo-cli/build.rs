@@ -2,7 +2,7 @@
 //!
 //! `RAMBO_VERSION` wins when the build script or CI sets it; otherwise the
 //! version is derived from the current UTC time:
-//!   X    = manual major (`MAJOR`, default 1)
+//!   X    = manual major (`MAJOR`, currently 0)
 //!   YYMM = UTC year/month (e.g. 2026-12 -> 2612)
 //!   Z    = UTC minutes since the start of the month
 
@@ -16,7 +16,7 @@ fn main() {
     let version = match env_value("RAMBO_VERSION") {
         Some(v) => v,
         None => {
-            let major = env_value("MAJOR").unwrap_or_else(|| "1".to_string());
+            let major = env_value("MAJOR").unwrap_or_else(|| "0".to_string());
             generate_version(&major, Utc::now())
         }
     };

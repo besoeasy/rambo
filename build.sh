@@ -43,11 +43,11 @@ if [ -n "$TARGET" ]; then
 fi
 
 # Version scheme: X.YYMM.Z
-#   X    = manual major (MAJOR env, default 1)
+#   X    = manual major (MAJOR env, currently 0)
 #   YYMM = UTC year/month (e.g. 2026-12 -> 2612)
 #   Z    = UTC minutes since the start of the month
 if [ -z "${RAMBO_VERSION:-}" ]; then
-  MAJOR="${MAJOR:-1}"
+  MAJOR="${MAJOR:-0}"
   if ! [[ "$MAJOR" =~ ^[0-9]+$ ]]; then
     echo "build.sh: MAJOR must be numeric: $MAJOR" >&2
     exit 2
