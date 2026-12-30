@@ -1,8 +1,8 @@
 name: release
 
 # Manual release: Actions tab -> release -> Run workflow.
-# Takes no inputs. Builds Linux release binaries, creates a checksum file,
-# and publishes a GitHub release tagged with the X.YYMM.Z version.
+# Takes no inputs. Builds static musl Linux release binaries, creates a checksum
+# file, and publishes a GitHub release tagged with the X.YYMM.Z version.
 on:
   workflow_dispatch:
 
@@ -75,10 +75,17 @@ jobs:
         include:
           - runner: ubuntu-24.04
             arch: x86_64
+            target: x86_64-unknown-linux-musl
           - runner: ubuntu-24.04-arm
             arch: aarch64
+            target: aarch64-unknown-linux-musl
     env:
       RAMBO_VERSION: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,19 +93,30 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Install musl toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools
+          rustup target add "$TARGET"
+
       - name: Test
         run: cargo test --workspace --locked
 
       - name: Build release binary
-        run: cargo build --release --locked --bin rambo
+        run: cargo build --release --locked --target "$TARGET" --bin rambo
 
       - name: Package release asset
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          bin="target/release/rambo"
+          bin="target/${TARGET}/release/rambo"
           test -x "$bin"
+          if readelf -l "$bin" | grep -q 'INTERP'; then
+            echo "::error::release binary is dynamically linked instead of static"
+            exit 1
+          fi
           actual="$("$bin" --version)"
           if [ "$actual" != "rambo ${RAMBO_VERSION}" ]; then
             echo "::error::unexpected binary version: $actual (expected rambo ${RAMBO_VERSION})"
