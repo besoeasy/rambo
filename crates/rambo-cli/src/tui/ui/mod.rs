@@ -37,10 +37,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         && app.model_wizard.is_none()
         && app.question.is_none();
     let next_h = if has_next {
-        if app.next_selected.is_some() {
+        if area.height >= 10 {
             4.min(area.height)
-        } else if area.height >= 24 {
-            1
         } else {
             0
         }
@@ -188,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    fn renders_compact_next_actions_and_attachment_chip() {
+    fn renders_next_actions_and_attachment_chip() {
         let mut app = sample_app();
         app.next_actions = vec!["Run tests".into(), "Review diff".into()];
         app.next_selected = None;
@@ -198,8 +196,10 @@ mod tests {
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, &mut app)).unwrap();
         let text = screen(&terminal);
-        assert!(text.contains("Next:"));
-        assert!(text.contains("Ctrl+N"));
+        assert!(text.contains("Next actions"));
+        assert!(text.contains("1/2 run"));
+        assert!(text.contains("Run tests"));
+        assert!(text.contains("Review diff"));
         assert!(text.contains("1 file"));
         assert!(text.contains("BUILD"));
     }

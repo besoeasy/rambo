@@ -1207,7 +1207,7 @@ fn apply_shell_result(app: &mut App, session: &mut Session, res: shell::ShellRes
 
 fn push_help(app: &mut App) {
     app.push_system(
-        "Shortcuts: Enter send · Shift+Enter newline · Alt+Enter queue · Ctrl+V paste image · @file attach · Ctrl+F find · Ctrl+Y copy · Ctrl+E details · Ctrl+O expand · Ctrl+N next actions · Ctrl+J jobs · Shift+Tab mode · Ctrl+X quit."
+        "Shortcuts: Enter send · Shift+Enter newline · Alt+Enter queue · Ctrl+V paste image · @file attach · Ctrl+F find · Ctrl+Y copy · Ctrl+E details · Ctrl+O expand · 1/2 next action · Ctrl+J jobs · Shift+Tab mode · Ctrl+X quit."
             .into(),
     );
     app.push_system(format!(

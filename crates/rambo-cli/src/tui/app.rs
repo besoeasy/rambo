@@ -632,6 +632,25 @@ impl App {
             self.paste_clipboard();
             return AppAction::None;
         }
+        if !self.shell_mode
+            && self.input.is_empty()
+            && self.pending_images.is_empty()
+            && self.focus_entry.is_none()
+            && !self.has_active_suggestions()
+            && !self.next_actions.is_empty()
+        {
+            if let KeyCode::Char(c @ '1'..='2') = key.code {
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT)
+                {
+                    let idx = (c as u8 - b'1') as usize;
+                    if let Some(action) = self.next_actions.get(idx).cloned() {
+                        self.clear_next_actions();
+                        return AppAction::Submit(action);
+                    }
+                }
+            }
+        }
         match key.code {
             KeyCode::Enter if self.shell_mode => {
                 let text = self.input_string();
@@ -1540,8 +1559,9 @@ impl App {
             }
             KeyCode::Char(c @ '1'..='2') => {
                 let idx = (c as u8 - b'1') as usize;
-                if idx < self.next_actions.len() {
-                    self.next_selected = Some(idx);
+                if let Some(action) = self.next_actions.get(idx).cloned() {
+                    self.clear_next_actions();
+                    return AppAction::Submit(action);
                 }
                 AppAction::None
             }

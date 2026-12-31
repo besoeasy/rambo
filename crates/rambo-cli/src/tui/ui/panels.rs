@@ -227,32 +227,6 @@ pub fn draw_model_picker(frame: &mut Frame, area: Rect, app: &App, theme: &Theme
 }
 
 pub fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
-    if app.next_selected.is_none() && !app.next_actions.is_empty() {
-        let inner_w = area.width as usize;
-        let hint = " Ctrl+N ";
-        let mut summary = String::new();
-        for (i, action) in app.next_actions.iter().take(2).enumerate() {
-            if i > 0 {
-                summary.push_str(" · ");
-            }
-            summary.push_str(&format!("{}. {}", i + 1, action));
-        }
-        let budget = inner_w.saturating_sub(width(" Next: ") + width(hint));
-        let mut spans = vec![
-            Span::styled(
-                " Next: ",
-                Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(clip(&summary, budget), Style::new().fg(theme.muted)),
-        ];
-        let used = Line::from(spans.clone()).width();
-        if inner_w > used + width(hint) {
-            spans.push(Span::raw(" ".repeat(inner_w - used - width(hint))));
-        }
-        spans.push(Span::styled(hint, Style::new().fg(theme.dim)));
-        frame.render_widget(Paragraph::new(Line::from(spans)), area);
-        return;
-    }
     let focused = app.next_selected.is_some();
     let inner_w = area.width.saturating_sub(2) as usize;
     let mut lines = Vec::new();
@@ -296,7 +270,7 @@ pub fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App, theme: &Theme
     let title = if focused {
         "Next actions · ↑/↓ select · Enter run · Esc"
     } else {
-        "Next actions"
+        "Next actions · 1/2 run · Ctrl+N select"
     };
     let color = if focused {
         theme.accent

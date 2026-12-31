@@ -15,7 +15,7 @@ pub fn build_commands(prompts: &[PromptCommand]) -> Vec<CommandItem> {
         cmd("version", "Show Rambo version"),
         cmd("connect", "Configure an LLM provider"),
         cmd("model", "Choose smart/balanced/small models"),
-        cmd("next", "Show or run a suggested next action (Ctrl+N)"),
+        cmd("next", "Show or run a suggested next action (1/2)"),
         cmd("btw", "Ask a side question about this conversation"),
         cmd("side", "Alias for /btw"),
         cmd("undo", "Restore project files from before the last turn"),
