@@ -27,6 +27,7 @@ Rambo is a fast, local-first coding agent designed for Linux workflows. It lives
 - **Your models, your rules.** Connect any OpenAI-compatible provider. Pick the models you trust. No Rambo plan, no markup, no account.
 - **Capable by design.** Read and edit code, run commands, work across sessions, switch between build/review/debug modes, and delegate to subagents when the task calls for it.
 - **Clean by default.** When a task needs isolation, Rambo can run it inside disposable Podman environments so experiments don't clutter your host.
+- **Sees what you see.** Paste screenshots with Ctrl+V or attach images with `@path`, alongside text files and line ranges.
 - **Yours to extend.** Skills, prompts, plugins, MCP, and a local SSE API make Rambo fit your stack instead of boxing you into one.
 
 ## Install

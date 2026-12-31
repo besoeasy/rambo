@@ -24,7 +24,7 @@ fn filters_tools_by_mode() {
 #[test]
 fn collects_paths_from_file_tools_and_patches() {
     let messages = vec![
-        Message::User { content: "go".into() },
+        Message::user("go"),
         Message::Assistant {
             content: String::new(),
             tool_calls: vec![

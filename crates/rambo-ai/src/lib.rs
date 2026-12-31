@@ -21,10 +21,26 @@ pub struct ToolDef {
     pub parameters: Value,
 }
 
+/// Inline image attached to a user message (base64 payload, no data: prefix).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ImageAttachment {
+    #[serde(default = "default_image_mime")]
+    pub mime: String,
+    pub base64: String,
+}
+
+fn default_image_mime() -> String {
+    "image/png".into()
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum Message {
-    User { content: String },
+    User {
+        content: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImageAttachment>,
+    },
     Assistant {
         content: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -37,6 +53,15 @@ pub enum Message {
         #[serde(default)]
         is_error: bool,
     },
+}
+
+impl Message {
+    pub fn user(content: impl Into<String>) -> Self {
+        Self::User { content: content.into(), images: Vec::new() }
+    }
+    pub fn user_with_images(content: impl Into<String>, images: Vec<ImageAttachment>) -> Self {
+        Self::User { content: content.into(), images }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

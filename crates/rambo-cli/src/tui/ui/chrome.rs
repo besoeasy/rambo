@@ -535,10 +535,17 @@ fn composer_meta(app: &App, theme: &Theme) -> (String, Color, &'static str) {
             if files == 1 { "" } else { "s" }
         ));
     }
+    let images = app.pending_images.len();
+    if images > 0 {
+        title.push_str(&format!(
+            " · {images} image{}",
+            if images == 1 { "" } else { "s" }
+        ));
+    }
     if app.composer_expanded {
         title.push_str(" · expanded");
     }
-    (title, color, "Ask Rambo to build, fix, or explain…")
+    (title, color, "Ask Rambo… Ctrl+V pastes an image")
 }
 
 fn fmt_tokens(n: u64) -> String {

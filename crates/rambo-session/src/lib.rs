@@ -281,9 +281,9 @@ impl Session {
                     .iter()
                     .position(|e| e.id == *first_kept_entry_id)
                     .unwrap_or(ci + 1);
-                out.push(Message::User {
-                    content: format!("[Compaction summary of earlier conversation]\n{summary}"),
-                });
+                out.push(Message::user(format!(
+                    "[Compaction summary of earlier conversation]\n{summary}"
+                )));
                 for (idx, e) in path.iter().enumerate() {
                     if idx == ci || idx < keep_idx {
                         continue;
@@ -308,9 +308,14 @@ impl Session {
                     named = Some(name.clone());
                 }
                 EntryKind::Message {
-                    message: Message::User { content },
+                    message: Message::User { content, images },
                 } if first_user.is_none() => {
-                    first_user = Some(content.chars().take(60).collect());
+                    let title: String = if content.trim().is_empty() && !images.is_empty() {
+                        format!("[{} image{}]", images.len(), if images.len() == 1 { "" } else { "s" })
+                    } else {
+                        content.chars().take(60).collect()
+                    };
+                    first_user = Some(title);
                 }
                 _ => {}
             }
@@ -338,12 +343,10 @@ fn push_context_entry(e: &Entry, out: &mut Vec<Message>) {
             content,
             custom_type,
             ..
-        } => out.push(Message::User {
-            content: format!("[{custom_type}] {content}"),
-        }),
-        EntryKind::BranchSummary { summary, .. } => out.push(Message::User {
-            content: format!("[Branch summary]\n{summary}"),
-        }),
+        } => out.push(Message::user(format!("[{custom_type}] {content}"))),
+        EntryKind::BranchSummary { summary, .. } => {
+            out.push(Message::user(format!("[Branch summary]\n{summary}")))
+        }
         _ => {}
     }
 }
@@ -477,11 +480,13 @@ pub fn title_of(path: &Path) -> String {
                 named = Some(name.chars().take(80).collect());
             }
             EntryKind::Message {
-                message: Message::User { content },
+                message: Message::User { content, images },
             } if first_user.is_none() => {
                 let title = content.trim().lines().next().unwrap_or("").trim();
                 if !title.is_empty() && !title.starts_with('[') {
                     first_user = Some(title.chars().take(64).collect());
+                } else if !images.is_empty() {
+                    first_user = Some(format!("[{} image{}]", images.len(), if images.len() == 1 { "" } else { "s" }));
                 }
             }
             _ => {}
@@ -512,9 +517,7 @@ mod tests {
     fn tree_branch_and_context() {
         let mut s = Session::create_in_memory("/tmp/p");
         let a = s
-            .append_message(Message::User {
-                content: "hello".into(),
-            })
+            .append_message(Message::user("hello"))
             .unwrap();
         let b = s
             .append_message(Message::Assistant {
@@ -524,9 +527,7 @@ mod tests {
             .unwrap();
         assert_eq!(s.context_messages().len(), 2);
         s.set_leaf(&a.id);
-        s.append_message(Message::User {
-            content: "branch".into(),
-        })
+        s.append_message(Message::user("branch"))
         .unwrap();
         assert_eq!(s.context_messages().len(), 2);
         assert_eq!(s.entries.len(), 3);
@@ -537,9 +538,7 @@ mod tests {
     #[test]
     fn compaction_replaces_old_messages() {
         let mut s = Session::create_in_memory("/tmp/p");
-        s.append_message(Message::User {
-            content: "u1".into(),
-        })
+        s.append_message(Message::user("u1"))
         .unwrap();
         let keep = s
             .append_message(Message::Assistant {
@@ -553,26 +552,22 @@ mod tests {
             tokens_before: 100,
         })
         .unwrap();
-        s.append_message(Message::User {
-            content: "u2".into(),
-        })
+        s.append_message(Message::user("u2"))
         .unwrap();
         let ctx = s.context_messages();
         assert_eq!(ctx.len(), 3);
         match &ctx[0] {
-            Message::User { content } => assert!(content.contains("we talked")),
+            Message::User { content, .. } => assert!(content.contains("we talked")),
             _ => panic!(),
         }
-        assert!(matches!(&ctx[2], Message::User { content } if content == "u2"));
+        assert!(matches!(&ctx[2], Message::User { content, .. } if content == "u2"));
     }
 
     #[test]
     fn roundtrip_file() {
         let dir = std::env::temp_dir().join(format!("rambo-sess-{}", Uuid::new_v4()));
         let mut s = Session::create(&dir, Path::new("/tmp/p")).unwrap();
-        s.append_message(Message::User {
-            content: "persist".into(),
-        })
+        s.append_message(Message::user("persist"))
         .unwrap();
         let path = s.path.clone().unwrap();
         let loaded = Session::open(&path).unwrap();
@@ -582,12 +577,32 @@ mod tests {
     }
 
     #[test]
+    fn roundtrips_user_images() {
+        let dir = std::env::temp_dir().join(format!("rambo-img-{}", Uuid::new_v4()));
+        let mut s = Session::create(&dir, Path::new("/tmp/p")).unwrap();
+        s.append_message(Message::user_with_images(
+            "look",
+            vec![rambo_ai::ImageAttachment { mime: "image/png".into(), base64: "AAAA".into() }],
+        ))
+        .unwrap();
+        let path = s.path.clone().unwrap();
+        let loaded = Session::open(&path).unwrap();
+        match &loaded.context_messages()[0] {
+            Message::User { content, images } => {
+                assert_eq!(content, "look");
+                assert_eq!(images.len(), 1);
+                assert_eq!(images[0].base64, "AAAA");
+            }
+            _ => panic!(),
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn title_of_reads_first_user_message_without_full_open() {
         let dir = std::env::temp_dir().join(format!("rambo-title-{}", Uuid::new_v4()));
         let mut s = Session::create(&dir, Path::new("/tmp/p")).unwrap();
-        s.append_message(Message::User {
-            content: "Fix the login crash\nmore detail".into(),
-        })
+        s.append_message(Message::user("Fix the login crash\nmore detail"))
         .unwrap();
         s.append_message(Message::Assistant {
             content: "ok".into(),

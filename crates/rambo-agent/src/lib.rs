@@ -2,7 +2,7 @@
 //! tool execution (sequential override), steering/follow-up queues, abort,
 //! and streamed events for the GUI.
 
-use rambo_ai::{AiError, AiEvent, CompletionRequest, Message, Provider, ToolCall, ToolDef, Usage};
+use rambo_ai::{AiError, AiEvent, CompletionRequest, ImageAttachment, Message, Provider, ToolCall, ToolDef, Usage};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -352,6 +352,18 @@ impl Agent {
         self.run_with_steering_and_followup(user_input, ctx, tx, steer_rx, None).await
     }
 
+    /// Run a prompt with inline image attachments.
+    pub async fn run_with_images(
+        &mut self,
+        user_input: &str,
+        images: Vec<ImageAttachment>,
+        ctx: &ToolContext,
+        tx: Option<&UnboundedSender<AgentEvent>>,
+    ) -> Result<String, AiError> {
+        self.run_with_steering_and_followup_images(user_input, images, ctx, tx, None, None)
+            .await
+    }
+
     /// Steering messages inject between turns; follow-up messages are
     /// held until the run would finish, then start the next turn.
     pub async fn run_with_steering_and_followup(
@@ -359,10 +371,30 @@ impl Agent {
         user_input: &str,
         ctx: &ToolContext,
         tx: Option<&UnboundedSender<AgentEvent>>,
+        steer_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+        follow_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+    ) -> Result<String, AiError> {
+        self.run_with_steering_and_followup_images(
+            user_input,
+            Vec::new(),
+            ctx,
+            tx,
+            steer_rx,
+            follow_rx,
+        )
+        .await
+    }
+
+    pub async fn run_with_steering_and_followup_images(
+        &mut self,
+        user_input: &str,
+        images: Vec<ImageAttachment>,
+        ctx: &ToolContext,
+        tx: Option<&UnboundedSender<AgentEvent>>,
         mut steer_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
         mut follow_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
     ) -> Result<String, AiError> {
-        let user = Message::User { content: user_input.to_string() };
+        let user = Message::user_with_images(user_input, images);
         self.messages.push(user.clone());
         Self::emit(tx, AgentEvent::Message(user));
         let mut final_text = String::new();
@@ -417,7 +449,7 @@ impl Agent {
             if calls.is_empty() {
                 self.drain_steering(&mut steer_rx);
                 if let Some(next) = self.steering.pop_front() {
-                    let m = Message::User { content: next };
+                    let m = Message::user(next);
                     self.messages.push(m.clone());
                     Self::emit(tx, AgentEvent::Message(m));
                     continue;
@@ -427,12 +459,12 @@ impl Agent {
                         if let Some(report) = verifier.verify(&ctx.cwd).await {
                             verify_rounds += 1;
                             Self::emit(tx, AgentEvent::VerifyFailed(report.clone()));
-                            let m = Message::User { content: format!(
+                            let m = Message::user(format!(
                                 "Verification failed before completion (attempt {verify_rounds}/{}). Fix the issues, then finish.
 
 {}",
                                 self.max_verify_rounds, report
-                            ) };
+                            ));
                             self.messages.push(m.clone());
                             Self::emit(tx, AgentEvent::Message(m));
                             continue;
@@ -445,7 +477,7 @@ impl Agent {
                     }
                 }
                 if let Some(next) = self.follow_up.pop_front() {
-                    let m = Message::User { content: next };
+                    let m = Message::user(next);
                     self.messages.push(m.clone());
                     Self::emit(tx, AgentEvent::Message(m));
                     continue;
@@ -489,7 +521,7 @@ impl Agent {
             }
             self.drain_steering(&mut steer_rx);
             if let Some(next) = self.steering.pop_front() {
-                let m = Message::User { content: next };
+                let m = Message::user(next);
                 self.messages.push(m.clone());
                 Self::emit(tx, AgentEvent::Message(m));
             }
@@ -578,7 +610,7 @@ pub fn estimate_tokens(messages: &[Message]) -> usize {
 
 fn message_chars(m: &Message) -> usize {
     match m {
-        Message::User { content } => content.len(),
+        Message::User { content, images } => content.len() + images.len() * 4000,
         Message::Assistant { content, tool_calls } => {
             content.len() + tool_calls.iter().map(|c| c.name.len() + c.arguments.to_string().len() + c.id.len()).sum::<usize>()
         }
@@ -633,9 +665,12 @@ pub fn compact_messages(messages: &mut Vec<Message>, keep_recent_tools: usize) -
     let mut summary = String::from("[Compacted earlier conversation]\n");
     for m in &messages[..keep_from] {
         match m {
-            Message::User { content } => {
+            Message::User { content, images } => {
                 summary.push_str("- user: ");
                 summary.push_str(&truncate_for_summary(content, 180));
+                if !images.is_empty() {
+                    summary.push_str(&format!(" [{} image{}]", images.len(), if images.len() == 1 { "" } else { "s" }));
+                }
                 summary.push('\n');
             }
             Message::Assistant { content, tool_calls } => {
@@ -663,7 +698,7 @@ pub fn compact_messages(messages: &mut Vec<Message>, keep_recent_tools: usize) -
         }
     }
     let mut new_msgs = Vec::with_capacity(1 + messages.len() - keep_from);
-    new_msgs.push(Message::User { content: summary });
+    new_msgs.push(Message::user(summary));
     new_msgs.extend(messages[keep_from..].iter().cloned());
     *messages = new_msgs;
     estimate_tokens(messages)
@@ -794,7 +829,7 @@ mod tests {
     #[test]
     fn elides_old_tool_results() {
         let mut msgs = vec![
-            Message::User { content: "u".into() },
+            Message::user("u"),
             Message::Tool { tool_call_id: "1".into(), name: "bash".into(), content: "x".repeat(500), is_error: false },
             Message::Tool { tool_call_id: "2".into(), name: "bash".into(), content: "y".repeat(500), is_error: false },
             Message::Tool { tool_call_id: "3".into(), name: "bash".into(), content: "z".repeat(10), is_error: false },
@@ -813,7 +848,7 @@ mod tests {
         let mut agent = Agent::new(provider, "mock", "sys");
         agent.keep_recent_tool_results = 1;
         agent.messages = vec![
-            Message::User { content: "u".into() },
+            Message::user("u"),
             Message::Tool { tool_call_id: "1".into(), name: "bash".into(), content: "x".repeat(2000), is_error: false },
             Message::Tool { tool_call_id: "2".into(), name: "bash".into(), content: "y".repeat(2000), is_error: false },
             Message::Tool { tool_call_id: "3".into(), name: "bash".into(), content: "z".repeat(10), is_error: false },
@@ -834,7 +869,7 @@ mod tests {
         let mut msgs = Vec::new();
         for i in 0..14 {
             if i % 2 == 0 {
-                msgs.push(Message::User { content: format!("user {i} {}", "a".repeat(6000)) });
+                msgs.push(Message::user(format!("user {i} {}", "a".repeat(6000))));
             } else {
                 msgs.push(Message::Assistant { content: format!("assistant {i} {}", "b".repeat(6000)), tool_calls: vec![] });
             }
@@ -908,7 +943,7 @@ mod tests {
             .unwrap();
         assert_eq!(out, "second");
         match &agent.messages[2] {
-            Message::User { content } => assert_eq!(content, "again"),
+            Message::User { content, .. } => assert_eq!(content, "again"),
             other => panic!("expected follow-up user message, got {other:?}"),
         }
         assert_eq!(agent.messages.len(), 4);

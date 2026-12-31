@@ -49,6 +49,10 @@ Base URL (default): `http://127.0.0.1:7337`
 `mode`: `build` | `review` | `debug` (default `build`).
 Returns `text/event-stream`.
 
+`prompt` supports `@path` attachments relative to the project; text files are
+inlined and images (`.png`, `.jpg`, `.gif`, `.webp`, `.bmp`) are sent to the
+model as image inputs.
+
 ### Run control
 - `POST /runs/{run_id}/cancel`
 - `POST /runs/{run_id}/steer` body `{ "text": "..." }`

@@ -188,9 +188,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let mut session = Session::create(&dir, Path::new("/tmp/p")).unwrap();
         session
-            .append_message(rambo_ai::Message::User {
-                content: "old title".into(),
-            })
+            .append_message(rambo_ai::Message::user("old title"))
             .unwrap();
         let path = session.path.clone().unwrap();
         rename_session(&path, "New title").unwrap();

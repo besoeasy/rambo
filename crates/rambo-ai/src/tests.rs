@@ -65,7 +65,7 @@ async fn requests_and_parses_stream_usage() {
     let req = CompletionRequest {
         model: "mock".into(),
         system: None,
-        messages: vec![Message::User { content: "hi".into() }],
+        messages: vec![Message::user("hi")],
         tools: vec![],
         temperature: None,
         max_tokens: None,
@@ -113,7 +113,7 @@ async fn streams_text_and_tool_call() {
     let req = CompletionRequest {
         model: "mock".into(),
         system: Some("sys".into()),
-        messages: vec![Message::User { content: "hi".into() }],
+        messages: vec![Message::user("hi")],
         tools: vec![],
         temperature: None,
         max_tokens: None,

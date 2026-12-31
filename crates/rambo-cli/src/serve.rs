@@ -323,6 +323,15 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
             pending: pending_questions,
             events: tx.clone(),
         }));
+        let expanded = match crate::tui::attachments::expand_with_images(&project, &prompt) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = tx.send(serde_json::json!({"type":"error","error":e}).to_string());
+                let _ = tx.send(serde_json::json!({"type":"done","final_text":""}).to_string());
+                runs.lock().unwrap().remove(&run_id2);
+                return;
+            }
+        };
         let mut sess = open_or_create(&project, &host.paths, session_path);
         let provider = provider_from_settings(&host);
         let model = model_from_settings(&host);
@@ -351,8 +360,20 @@ async fn prompt_api(State(state): State<AppState>, headers: HeaderMap, Json(req)
                 let _ = tx2.send(payload.to_string());
             }
         });
-        let _ = sess.append_message(rambo_ai::Message::User { content: prompt.clone() });
-        let _ = agent.run_with_steering_and_followup(&prompt, &host.ctx, Some(&atx), Some(steer_rx), Some(followup_rx)).await;
+        let _ = sess.append_message(rambo_ai::Message::user_with_images(
+            expanded.text.clone(),
+            expanded.images.clone(),
+        ));
+        let _ = agent
+            .run_with_steering_and_followup_images(
+                &expanded.text,
+                expanded.images,
+                &host.ctx,
+                Some(&atx),
+                Some(steer_rx),
+                Some(followup_rx),
+            )
+            .await;
         drop(atx);
         let _ = forward.await;
         if let Some(rambo_ai::Message::Assistant { content, tool_calls }) = agent.messages.iter().rev().find(|m| matches!(m, rambo_ai::Message::Assistant { .. })).cloned() {

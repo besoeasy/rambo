@@ -286,10 +286,20 @@ async fn cmd_run(prompt: String, project: Option<PathBuf>, session: Option<PathB
         return;
     }
     agent.messages = sess.context_messages();
+    let expanded = match crate::tui::attachments::expand_with_images(&project, &prompt) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return;
+        }
+    };
     let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
     let printer = tokio::spawn(async move { while let Some(ev) = rx.recv().await { print_event(&ev); } });
-    let _ = sess.append_message(rambo_ai::Message::User { content: prompt.clone() });
-    let _ = agent.run(&prompt, &host.ctx, Some(&tx)).await;
+    let _ = sess.append_message(rambo_ai::Message::user_with_images(
+        expanded.text.clone(),
+        expanded.images.clone(),
+    ));
+    let _ = agent.run_with_images(&expanded.text, expanded.images, &host.ctx, Some(&tx)).await;
     drop(tx);
     let _ = printer.await;
     if let Some(rambo_ai::Message::Assistant { content, tool_calls }) = agent.messages.iter().rev().find(|m| matches!(m, rambo_ai::Message::Assistant { .. })).cloned() {

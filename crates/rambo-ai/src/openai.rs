@@ -48,8 +48,24 @@ impl OpenAiProvider {
         }
         for m in &req.messages {
             match m {
-                Message::User { content } => {
-                    messages.push(json!({"role": "user", "content": content}));
+                Message::User { content, images } => {
+                    if images.is_empty() {
+                        messages.push(json!({"role": "user", "content": content}));
+                    } else {
+                        let mut parts: Vec<Value> = Vec::new();
+                        if !content.is_empty() {
+                            parts.push(json!({"type": "text", "text": content}));
+                        }
+                        for img in images {
+                            parts.push(json!({
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": format!("data:{};base64,{}", img.mime, img.base64)
+                                }
+                            }));
+                        }
+                        messages.push(json!({"role": "user", "content": parts}));
+                    }
                 }
                 Message::Assistant {
                     content,
@@ -299,4 +315,42 @@ struct PendingCall {
     id: String,
     name: String,
     args: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CompletionRequest, ImageAttachment, Message};
+
+    #[test]
+    fn user_images_become_content_parts() {
+        let provider = OpenAiProvider::new("http://localhost/v1", None);
+        let req = CompletionRequest {
+            model: "m".into(),
+            system: None,
+            messages: vec![Message::user_with_images(
+                "what is this?",
+                vec![ImageAttachment { mime: "image/png".into(), base64: "AAAA".into() }],
+            )],
+            tools: vec![],
+            temperature: None,
+            max_tokens: None,
+        };
+        let body = provider.chat_request(&req);
+        let parts = &body["messages"][0]["content"];
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[0]["text"], "what is this?");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAAA");
+
+        let plain = CompletionRequest {
+            model: "m".into(),
+            system: None,
+            messages: vec![Message::user("hi")],
+            tools: vec![],
+            temperature: None,
+            max_tokens: None,
+        };
+        assert_eq!(provider.chat_request(&plain)["messages"][0]["content"], "hi");
+    }
 }

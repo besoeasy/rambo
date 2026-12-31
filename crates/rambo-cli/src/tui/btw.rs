@@ -37,11 +37,9 @@ pub fn spawn_side_question(
         )
     };
     let mut messages = session.context_messages();
-    messages.push(Message::User {
-        content: format!(
-            "[Side question — answer from the conversation context. Do not use tools or edit files; this answer is not added to the main conversation.]\n{question}"
-        ),
-    });
+    messages.push(Message::user(format!(
+        "[Side question — answer from the conversation context. Do not use tools or edit files; this answer is not added to the main conversation.]\n{question}"
+    )));
     let system = format!(
         "{}\n\n## Side question\nAnswer the user's side question concisely using the conversation context. Do not call tools. Do not modify files.",
         host.system_prompt()

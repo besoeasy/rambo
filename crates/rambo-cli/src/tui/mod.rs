@@ -2,7 +2,7 @@
 //! completion and inline permission prompts.
 
 mod app;
-mod attachments;
+pub mod attachments;
 mod btw;
 mod commands;
 mod model_wizard;
@@ -505,6 +505,7 @@ async fn handle_submit(
                 };
                 let action = app.next_actions[idx - 1].clone();
                 app.clear_next_actions();
+                let images = app.take_pending_images();
                 start_turn(
                     app,
                     agent,
@@ -515,6 +516,7 @@ async fn handle_submit(
                     active_turn,
                     action.clone(),
                     action,
+                    images,
                 );
                 return;
             }
@@ -604,13 +606,15 @@ async fn handle_submit(
                     return;
                 }
                 let task = args.trim().to_string();
-                let prompt = match attachments::expand(project, &task) {
+                let expanded = match attachments::expand_with_images(project, &task) {
                     Ok(v) => v,
                     Err(e) => {
                         app.push_error(e);
                         return;
                     }
                 };
+                let mut images = app.take_pending_images();
+                images.extend(expanded.images);
                 start_turn(
                     app,
                     agent,
@@ -620,7 +624,8 @@ async fn handle_submit(
                     done_tx,
                     active_turn,
                     task,
-                    prompt,
+                    expanded.text,
+                    images,
                 );
                 return;
             }
@@ -706,15 +711,17 @@ async fn handle_submit(
             _ => {
                 if let Some(template) = &cmd.template {
                     let prompt = rambo_host::prompts::expand(template, args);
-                    let prompt = match attachments::expand(project, &prompt) {
+                    let expanded = match attachments::expand_with_images(project, &prompt) {
                         Ok(v) => v,
                         Err(e) => {
                             app.push_error(e);
                             return;
                         }
                     };
+                    let mut images = app.take_pending_images();
+                    images.extend(expanded.images);
                     if app.busy {
-                        send_busy(text, prompt, queued, app, session, active_turn);
+                        send_busy(text, expanded.text, queued, app, session, active_turn, images);
                     } else {
                         start_turn(
                             app,
@@ -725,7 +732,8 @@ async fn handle_submit(
                             done_tx,
                             active_turn,
                             text,
-                            prompt,
+                            expanded.text,
+                            images,
                         );
                     }
                 }
@@ -733,15 +741,17 @@ async fn handle_submit(
             }
         }
     }
-    let prompt = match attachments::expand(project, &text) {
+    let expanded = match attachments::expand_with_images(project, &text) {
         Ok(v) => v,
         Err(e) => {
             app.push_error(e);
             return;
         }
     };
+    let mut images = app.take_pending_images();
+    images.extend(expanded.images);
     if app.busy {
-        send_busy(text.clone(), prompt, queued, app, session, active_turn);
+        send_busy(text.clone(), expanded.text, queued, app, session, active_turn, images);
     } else {
         start_turn(
             app,
@@ -752,7 +762,8 @@ async fn handle_submit(
             done_tx,
             active_turn,
             text.clone(),
-            prompt,
+            expanded.text,
+            images,
         );
     }
 }
@@ -896,6 +907,7 @@ fn handle_model_save(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_busy(
     display: String,
     prompt: String,
@@ -903,6 +915,7 @@ fn send_busy(
     app: &mut App,
     session: &mut Session,
     active_turn: &Option<ActiveTurn>,
+    images: Vec<rambo_ai::ImageAttachment>,
 ) -> bool {
     let Some(turn) = active_turn else {
         app.push_system("No active turn is accepting messages.".into());
@@ -917,7 +930,7 @@ fn send_busy(
         app.push_system("Active turn is no longer accepting messages.".into());
         return false;
     }
-    let _ = session.append_message(Message::User { content: prompt });
+    let _ = session.append_message(Message::user_with_images(prompt, images));
     app.push_user(display);
     app.auto_scroll = true;
     app.scroll_back = 0;
@@ -994,8 +1007,8 @@ fn snapshot_step(app: &mut App, host: &Host, project: &Path, undo: bool) {
     }
 }
 
-fn display_attached_prompt(content: &str) -> String {
-    if let Some((before, _)) = content.split_once("\n\n<attached_files>") {
+fn display_attached_prompt(content: &str, images: usize) -> String {
+    let mut out = if let Some((before, _)) = content.split_once("\n\n<attached_files>") {
         let trimmed = before.trim_end();
         if trimmed.is_empty() {
             "[attached files]".into()
@@ -1004,19 +1017,29 @@ fn display_attached_prompt(content: &str) -> String {
         }
     } else {
         content.to_string()
+    };
+    if images > 0 {
+        let tag = format!("[{} image{}]", images, if images == 1 { "" } else { "s" });
+        if out.trim().is_empty() {
+            out = tag;
+        } else {
+            out.push(' ');
+            out.push_str(&tag);
+        }
     }
+    out
 }
 
 fn load_transcript(app: &mut App, session: &Session) {
     for message in session.context_messages() {
         match message {
-            Message::User { content } => {
+            Message::User { content, images } => {
                 if content.starts_with("Shell command:") {
                     app.push_system(content);
                 } else if content.starts_with("[Compacted earlier conversation]") {
                     app.push_system("Earlier conversation was compacted.".into());
                 } else {
-                    app.push_user(display_attached_prompt(&content));
+                    app.push_user(display_attached_prompt(&content, images.len()));
                 }
             }
             Message::Assistant { content, .. } => {
@@ -1067,6 +1090,7 @@ fn resume_session(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_turn(
     app: &mut App,
     agent: &mut Option<Agent>,
@@ -1077,6 +1101,7 @@ fn start_turn(
     active_turn: &mut Option<ActiveTurn>,
     display: String,
     prompt: String,
+    images: Vec<rambo_ai::ImageAttachment>,
 ) {
     if !host.settings.has_provider() {
         app.push_system("No provider configured. Run /connect to set one.".into());
@@ -1116,9 +1141,12 @@ fn start_turn(
     app.queued_followups = 0;
     app.steering_count = 0;
     app.turn_started = Some(Instant::now());
-    let _ = session.append_message(Message::User {
-        content: prompt.clone(),
-    });
+    let _ = session.append_message(Message::user_with_images(prompt.clone(), images.clone()));
+    let display = if display.trim().is_empty() && !images.is_empty() {
+        format!("[{} image{}]", images.len(), if images.len() == 1 { "" } else { "s" })
+    } else {
+        display
+    };
     app.push_user(display);
     app.busy = true;
     app.status = format!("Thinking… ({})", role.label());
@@ -1133,8 +1161,9 @@ fn start_turn(
     });
     tokio::spawn(async move {
         let _ = a
-            .run_with_steering_and_followup(
+            .run_with_steering_and_followup_images(
                 &prompt,
+                images,
                 &ctx,
                 Some(&tx),
                 Some(steer_rx),
@@ -1169,7 +1198,7 @@ fn apply_shell_result(app: &mut App, session: &mut Session, res: shell::ShellRes
             res.command, res.exit_code
         )
     };
-    let _ = session.append_message(Message::User { content: stored });
+    let _ = session.append_message(Message::user(stored));
     app.refresh_git();
     if !app.busy {
         app.status = "Ready".into();
@@ -1178,7 +1207,7 @@ fn apply_shell_result(app: &mut App, session: &mut Session, res: shell::ShellRes
 
 fn push_help(app: &mut App) {
     app.push_system(
-        "Shortcuts: Shift+Enter newline · Alt+Enter queue · Ctrl+F find · Ctrl+Y copy · Ctrl+E details · Ctrl+O expand · Ctrl+N next actions · Ctrl+J jobs · Shift+Tab mode · Ctrl+X quit."
+        "Shortcuts: Enter send · Shift+Enter newline · Alt+Enter queue · Ctrl+V paste image · @file attach · Ctrl+F find · Ctrl+Y copy · Ctrl+E details · Ctrl+O expand · Ctrl+N next actions · Ctrl+J jobs · Shift+Tab mode · Ctrl+X quit."
             .into(),
     );
     app.push_system(format!(

@@ -8,6 +8,7 @@ use crate::tui::sessions::{self, SessionChoice};
 use crate::tui::ui::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rambo_agent::{QuestionAnswer, QuestionRequest};
+use rambo_ai::ImageAttachment;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::PathBuf;
@@ -31,6 +32,13 @@ pub struct PermissionPrompt {
 pub struct QuestionPrompt {
     pub request: QuestionRequest,
     pub respond: oneshot::Sender<Option<QuestionAnswer>>,
+}
+
+/// Image pasted/attached in the composer and waiting for the next submit.
+#[derive(Clone, Debug)]
+pub struct PendingImage {
+    pub label: String,
+    pub image: ImageAttachment,
 }
 
 pub struct SearchState {
@@ -173,6 +181,7 @@ pub struct App {
     pub entries: Vec<Entry>,
     pub input: Vec<char>,
     pub cursor: usize,
+    pub pending_images: Vec<PendingImage>,
     pub suggestions: Vec<CommandItem>,
     pub selected: usize,
     pub show_suggestions: bool,
@@ -237,6 +246,7 @@ impl App {
             entries: Vec::new(),
             input: Vec::new(),
             cursor: 0,
+            pending_images: Vec::new(),
             suggestions: Vec::new(),
             selected: 0,
             show_suggestions: false,
@@ -279,7 +289,7 @@ impl App {
             focus_entry: None,
             turn_started: None,
         };
-        app.push_system("Type a prompt, / for commands, @ for files, or ! for shell. Tab completes, Ctrl+X exits.".into());
+        app.push_system("Type a prompt, / for commands, @ for files, or ! for shell. Ctrl+V pastes images. Tab completes, Ctrl+X exits.".into());
         app
     }
 
@@ -336,6 +346,7 @@ impl App {
 
     pub fn prepare_session_switch(&mut self) {
         self.clear_next_actions();
+        self.pending_images.clear();
         self.input.clear();
         self.cursor = 0;
         self.clear_suggestions();
@@ -492,7 +503,7 @@ impl App {
 
     fn submit_text(&mut self, text: String, queued: bool) -> AppAction {
         let text = text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && self.pending_images.is_empty() {
             return AppAction::None;
         }
         let shell_cmd = if self.shell_mode {
@@ -617,6 +628,10 @@ impl App {
         if self.next_selected.is_some() {
             return self.handle_next_key(key);
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('v') {
+            self.paste_clipboard();
+            return AppAction::None;
+        }
         match key.code {
             KeyCode::Enter if self.shell_mode => {
                 let text = self.input_string();
@@ -712,6 +727,9 @@ impl App {
                     self.status = "Ready".into();
                 } else if self.has_active_suggestions() {
                     self.clear_suggestions();
+                } else if !self.pending_images.is_empty() {
+                    self.pending_images.clear();
+                    self.status = "Removed attached images".into();
                 } else {
                     self.auto_scroll = true;
                     self.scroll_back = 0;
@@ -1678,9 +1696,51 @@ impl App {
         AppAction::None
     }
 
+    pub fn take_pending_images(&mut self) -> Vec<ImageAttachment> {
+        self.pending_images.drain(..).map(|p| p.image).collect()
+    }
+
+    pub fn add_pending_image(&mut self, label: String, image: ImageAttachment) {
+        self.pending_images.push(PendingImage { label, image });
+        let n = self.pending_images.len();
+        self.status = format!("{n} image{} attached", if n == 1 { "" } else { "s" });
+    }
+
+    fn paste_clipboard(&mut self) {
+        if let Some((image, label)) = attachments::clipboard_image() {
+            self.add_pending_image(label, image);
+            return;
+        }
+        if let Some(text) = attachments::clipboard_text() {
+            self.handle_paste(&text);
+            return;
+        }
+        self.push_system("Clipboard is empty or unavailable.".into());
+    }
+
     pub fn handle_paste(&mut self, text: &str) {
         if self.side.is_some() {
             return;
+        }
+        let plain = self.search.is_none()
+            && self.session_picker.is_none()
+            && self.connect.is_none()
+            && self.model_wizard.is_none()
+            && self.question.is_none()
+            && !self.jobs_open
+            && self.next_selected.is_none();
+        if plain {
+            if let Some(path) = attachments::resolve_image_path(&self.project_dir, text.trim()) {
+                let label = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "image".into());
+                match attachments::read_image_file(&path) {
+                    Ok(image) => self.add_pending_image(label, image),
+                    Err(e) => self.push_error(format!("Cannot attach image: {e}")),
+                }
+                return;
+            }
         }
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         if let Some(search) = self.search.as_mut() {
