@@ -478,48 +478,6 @@ async fn handle_submit(
                 );
                 return;
             }
-            "next" => {
-                if app.busy {
-                    app.push_system("Wait for the current turn before using next actions.".into());
-                    return;
-                }
-                if app.next_actions.is_empty() {
-                    app.push_system("No next actions available.".into());
-                    return;
-                }
-                if args.trim().is_empty() {
-                    app.focus_next_actions();
-                    return;
-                }
-                let idx = args
-                    .trim()
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| *n >= 1 && *n <= app.next_actions.len());
-                let Some(idx) = idx else {
-                    app.push_error(format!(
-                        "Pick a next action number from 1 to {}.",
-                        app.next_actions.len()
-                    ));
-                    return;
-                };
-                let action = app.next_actions[idx - 1].clone();
-                app.clear_next_actions();
-                let images = app.take_pending_images();
-                start_turn(
-                    app,
-                    agent,
-                    session,
-                    host,
-                    ev_tx,
-                    done_tx,
-                    active_turn,
-                    action.clone(),
-                    action,
-                    images,
-                );
-                return;
-            }
             "model" => {
                 if app.busy {
                     app.push_system("Wait for the current turn before choosing models.".into());
