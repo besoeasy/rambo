@@ -14,6 +14,7 @@ pub mod fs_tools;
 pub mod git;
 pub mod lsp_tool;
 pub mod repo_map;
+pub mod screenshot;
 pub mod system;
 pub mod task;
 pub mod terminal;
@@ -44,6 +45,8 @@ pub fn git_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitStatusTool),
         Arc::new(git::GitDiffTool),
         Arc::new(git::GitLogTool),
+        Arc::new(git::GitShowTool),
+        Arc::new(git::GitBlameTool),
         Arc::new(git::GitCommitTool),
         Arc::new(git::GitBranchTool),
         Arc::new(git::GitWorktreeListTool),
@@ -63,6 +66,7 @@ pub fn system_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(system::NetworkTool),
         Arc::new(system::ListToolsTool),
         Arc::new(system::InstallTool),
+        Arc::new(screenshot::ScreenshotTool),
         Arc::new(todo::TodoWriteTool),
         Arc::new(todo::TodoReadTool),
         Arc::new(question::QuestionTool),
@@ -80,7 +84,11 @@ pub fn system_tools() -> Vec<Arc<dyn Tool>> {
 }
 
 pub fn web_tools() -> Vec<Arc<dyn Tool>> {
-    vec![Arc::new(web::WebFetchTool), Arc::new(web::WebSearchTool)]
+    vec![
+        Arc::new(web::WebFetchTool),
+        Arc::new(web::WebDownloadTool),
+        Arc::new(web::WebSearchTool),
+    ]
 }
 
 pub fn default_tools() -> Vec<Arc<dyn Tool>> {

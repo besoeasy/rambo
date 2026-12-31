@@ -233,6 +233,90 @@ impl Tool for WebSearchTool {
     }
 }
 
+pub struct WebDownloadTool;
+
+#[async_trait::async_trait]
+impl Tool for WebDownloadTool {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "web_download".into(),
+            description: "Download a URL to a local file (binary-safe). Returns the saved path, size, and content type.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "http(s) URL to download"},
+                    "path": {"type": "string", "description": "Destination file path (relative to cwd or absolute)"},
+                    "max_bytes": {"type": "integer", "description": "Max bytes to download (default 52428800 = 50MB, max 209715200 = 200MB)"}
+                },
+                "required": ["url", "path"]
+            }),
+        }
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolContext) -> ToolResult {
+        let Some(url) = arg_str(args, "url") else {
+            return ToolResult::err("missing url");
+        };
+        let Some(path_raw) = arg_str(args, "path") else {
+            return ToolResult::err("missing path");
+        };
+        let url = url.trim();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return ToolResult::err("url must start with http:// or https://");
+        }
+        let max_bytes = args
+            .get("max_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(50 * 1024 * 1024)
+            .clamp(1024, 200 * 1024 * 1024) as usize;
+        let dest = crate::resolve(&ctx.cwd, path_raw.trim());
+        if let Some(parent) = dest.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(e) = tokio::fs::create_dir_all(parent).await {
+                    return ToolResult::err(format!("create parent dir failed: {e}"));
+                }
+            }
+        }
+        match client().get(url).send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                let final_url = resp.url().to_string();
+                let content_type = resp
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                if !status.is_success() {
+                    let body = resp.text().await.unwrap_or_default();
+                    let preview: String = body.chars().take(500).collect();
+                    return ToolResult::err(format!("HTTP {status}\n{preview}"));
+                }
+                let bytes = match resp.bytes().await {
+                    Ok(b) => b,
+                    Err(e) => return ToolResult::err(format!("read body failed: {e}")),
+                };
+                if bytes.len() > max_bytes {
+                    return ToolResult::err(format!(
+                        "download too large: {} bytes (limit {max_bytes}). Increase max_bytes if intended.",
+                        bytes.len()
+                    ));
+                }
+                if let Err(e) = tokio::fs::write(&dest, &bytes).await {
+                    return ToolResult::err(format!("write file failed: {e}"));
+                }
+                ToolResult::ok(format!(
+                    "Downloaded {}\nSaved to: {}\nBytes: {}\nContent-Type: {}",
+                    final_url,
+                    dest.display(),
+                    bytes.len(),
+                    if content_type.is_empty() { "(unknown)" } else { &content_type }
+                ))
+            }
+            Err(e) => ToolResult::err(format!("download failed: {e}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
