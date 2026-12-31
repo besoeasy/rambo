@@ -485,9 +485,9 @@ fn attachment_count(app: &App) -> usize {
 fn composer_meta(app: &App, theme: &Theme) -> (String, Color, &'static str) {
     if let Some(w) = &app.connect {
         let (step, ph) = match w.step {
-            ConnectStep::BaseUrl => ("1/3 Base URL", "https://api.openai.com/v1"),
-            ConnectStep::ApiKey => ("2/3 API key (optional)", "sk-… leave empty if not required"),
-            ConnectStep::Priority => ("3/3 Priority 1–1000", "100"),
+            ConnectStep::BaseUrl => ("1/3 Base URL · Esc cancel", "https://api.openai.com/v1"),
+            ConnectStep::ApiKey => ("2/3 API key (optional) · Esc back", "sk-… (Enter to skip)"),
+            ConnectStep::Priority => ("3/3 Priority 1–1000 · Esc back", "50"),
         };
         return (format!("/connect · {step}"), theme.warn, ph);
     }

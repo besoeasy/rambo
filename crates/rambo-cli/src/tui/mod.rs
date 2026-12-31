@@ -314,7 +314,7 @@ pub async fn run(
                                 &ask_tx,
                                 &ev_tx,
                                 yes,
-                            ),
+                            ).await,
                             AppAction::ToggleMode => {
                                 let next = if app.mode == AgentMode::Build {
                                     AgentMode::Plan
@@ -471,10 +471,19 @@ async fn handle_submit(
                     return;
                 }
                 let top = host.settings.active_provider();
-                app.start_connect(
+                let prefill = {
+                    let a = args.trim();
+                    if a.is_empty() {
+                        None
+                    } else {
+                        Some(a.split_whitespace().next().unwrap_or(a).to_string())
+                    }
+                };
+                app.start_connect_with_url(
                     top.base_url.clone(),
                     top.api_key.clone().unwrap_or_default(),
                     top.effective_priority().to_string(),
+                    prefill,
                 );
                 return;
             }
@@ -726,7 +735,7 @@ async fn handle_submit(
     }
 }
 
-fn handle_connect(
+async fn handle_connect(
     info: ConnectInfo,
     app: &mut App,
     agent: &mut Option<Agent>,
@@ -752,7 +761,7 @@ fn handle_connect(
         };
         let p = &mut settings.providers[i];
         p.base_url = base_url.clone();
-        p.api_key = info.api_key;
+        p.api_key = info.api_key.clone();
         p.priority = priority;
         p.enabled = true;
         p.name = new_name.clone();
@@ -762,7 +771,7 @@ fn handle_connect(
         settings.providers.push(ProviderConfig {
             name: name.clone(),
             base_url: base_url.clone(),
-            api_key: info.api_key,
+            api_key: info.api_key.clone(),
             model: String::new(),
             priority,
             enabled: true,
@@ -793,8 +802,27 @@ fn handle_connect(
         ));
     } else {
         app.push_system(format!(
-            "Connected provider {provider_name} at {base_url} (priority {priority}). Run /model to choose smart, balanced, and small models."
+            "Connected provider {provider_name} at {base_url} (priority {priority}). Picking a model next…"
         ));
+        let provider = host.settings.active_provider();
+        let models = rambo_host::models::discover_models(
+            &host.paths.root,
+            &provider.base_url,
+            provider.api_key.as_deref(),
+        )
+        .await;
+        let existing = ModelRole::all().map(|role| {
+            host.settings
+                .roles
+                .get(role)
+                .filter(|rm| !rm.model.trim().is_empty())
+                .map(|rm| ModelRoleExisting {
+                    model: rm.model.clone(),
+                    context_size: rm.context_size,
+                    features: rm.features.clone(),
+                })
+        });
+        app.start_model_wizard(provider.name, models, existing);
     }
 }
 

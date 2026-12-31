@@ -379,22 +379,49 @@ impl App {
         self.status = "Sessions".into();
     }
 
-    pub fn start_connect(&mut self, base_url: String, api_key: String, priority: String) {
+    /// Start the connect wizard. If `prefill_url` is provided (from `/connect <url>`),
+    /// the URL step is pre-validated and we jump straight to the API key step.
+    pub fn start_connect_with_url(
+        &mut self,
+        base_url: String,
+        api_key: String,
+        priority: String,
+        prefill_url: Option<String>,
+    ) {
+        let mut step = ConnectStep::BaseUrl;
+        let mut input = base_url.clone();
+        let mut status = "Connect: Base URL".to_string();
+        let mut msg = "Connect provider — enter API URL, API key (optional), and priority. Enter confirms, Esc cancels.".to_string();
+        let mut effective_base = base_url.clone();
+
+        if let Some(url) = prefill_url {
+            let url = url.trim().to_string();
+            if url.starts_with("http://") || url.starts_with("https://") {
+                effective_base = url.clone();
+                step = ConnectStep::ApiKey;
+                input = api_key.clone();
+                status = "Connect: API key".to_string();
+                msg = format!(
+                    "Connect provider — URL: {url}. Enter API key (optional, Enter to skip), then priority. Esc goes back."
+                );
+            } else {
+                input = url;
+                msg = "Connect provider — base URL must start with http:// or https://".to_string();
+            }
+        }
+
         self.connect = Some(ConnectWizard {
-            step: ConnectStep::BaseUrl,
-            base_url: base_url.clone(),
+            step,
+            base_url: effective_base,
             api_key,
             priority,
         });
-        self.set_input_text(base_url);
+        self.set_input_text(input);
         self.suggestions.clear();
         self.show_suggestions = false;
         self.selected = 0;
-        self.status = "Connect".into();
-        self.push_system(
-            "Connect provider — enter API URL, API key (optional), and priority (1-1000). Esc cancels."
-                .into(),
-        );
+        self.status = status;
+        self.push_system(msg);
     }
 
     pub(crate) fn set_input_text(&mut self, text: String) {
@@ -1575,18 +1602,48 @@ impl App {
         };
         match key.code {
             KeyCode::Esc => {
-                self.connect = None;
-                self.set_input_text(String::new());
-                self.suggestions.clear();
-                self.show_suggestions = false;
-                self.selected = 0;
-                self.status = "Ready".into();
-                self.push_system("Connection cancelled.".into());
+                match step {
+                    ConnectStep::BaseUrl => {
+                        self.connect = None;
+                        self.set_input_text(String::new());
+                        self.suggestions.clear();
+                        self.show_suggestions = false;
+                        self.selected = 0;
+                        self.status = "Ready".into();
+                        self.push_system("Connection cancelled.".into());
+                    }
+                    ConnectStep::ApiKey => {
+                        let current = self.input_string().trim().to_string();
+                        let prev = if let Some(w) = self.connect.as_mut() {
+                            w.api_key = current;
+                            w.step = ConnectStep::BaseUrl;
+                            w.base_url.clone()
+                        } else {
+                            String::new()
+                        };
+                        self.set_input_text(prev);
+                        self.status = "Connect: Base URL".into();
+                        self.push_system("Back to base URL.".into());
+                    }
+                    ConnectStep::Priority => {
+                        let current = self.input_string().trim().to_string();
+                        let prev = if let Some(w) = self.connect.as_mut() {
+                            w.priority = current;
+                            w.step = ConnectStep::ApiKey;
+                            w.api_key.clone()
+                        } else {
+                            String::new()
+                        };
+                        self.set_input_text(prev);
+                        self.status = "Connect: API key".into();
+                        self.push_system("Back to API key.".into());
+                    }
+                }
                 AppAction::None
             }
             KeyCode::Enter => match step {
                 ConnectStep::BaseUrl => {
-                    let val = self.input_string().trim().to_string();
+                    let val = self.input_string().trim().trim_end_matches('/').to_string();
                     if val.is_empty()
                         || !(val.starts_with("http://") || val.starts_with("https://"))
                     {
@@ -1597,13 +1654,16 @@ impl App {
                         .connect
                         .as_mut()
                         .map(|w| {
-                            w.base_url = val;
+                            w.base_url = val.clone();
                             w.step = ConnectStep::ApiKey;
                             w.api_key.clone()
                         })
                         .unwrap_or_default();
                     self.set_input_text(api_key);
-                    self.status = "Connect".into();
+                    self.status = "Connect: API key".into();
+                    self.push_system(format!(
+                        "URL: {val}. Enter API key (optional, Enter to skip)."
+                    ));
                     AppAction::None
                 }
                 ConnectStep::ApiKey => {
@@ -1612,22 +1672,39 @@ impl App {
                         .connect
                         .as_mut()
                         .map(|w| {
-                            w.api_key = val;
+                            w.api_key = val.clone();
                             w.step = ConnectStep::Priority;
                             w.priority.clone()
                         })
                         .unwrap_or_default();
-                    self.set_input_text(priority);
-                    self.status = "Connect".into();
+                    self.set_input_text(if priority.trim().is_empty() {
+                        "50".to_string()
+                    } else {
+                        priority
+                    });
+                    self.status = "Connect: Priority".into();
+                    if val.is_empty() {
+                        self.push_system(
+                            "API key: (none). Enter priority 1-1000 (Enter for default).".into(),
+                        );
+                    } else {
+                        self.push_system(
+                            "API key saved. Enter priority 1-1000 (Enter for default).".into(),
+                        );
+                    }
                     AppAction::None
                 }
                 ConnectStep::Priority => {
                     let val = self.input_string().trim().to_string();
-                    let parsed = match val.parse::<u16>() {
-                        Ok(n) if (1..=1000).contains(&n) => n,
-                        _ => {
-                            self.push_error("Priority must be a number from 1 to 1000.".into());
-                            return AppAction::None;
+                    let parsed = if val.is_empty() {
+                        50u16
+                    } else {
+                        match val.parse::<u16>() {
+                            Ok(n) if (1..=1000).contains(&n) => n,
+                            _ => {
+                                self.push_error("Priority must be a number from 1 to 1000.".into());
+                                return AppAction::None;
+                            }
                         }
                     };
                     let Some(wiz) = self.connect.take() else {
