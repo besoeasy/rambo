@@ -202,12 +202,6 @@ impl WebSearchSettings {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
-    #[serde(default = "default_model")]
-    pub model: String,
-    #[serde(default = "default_base_url")]
-    pub base_url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
     #[serde(default)]
@@ -230,14 +224,6 @@ pub struct Settings {
     pub web_search: WebSearchSettings,
 }
 
-fn default_model() -> String {
-    "gpt-4o-mini".into()
-}
-
-fn default_base_url() -> String {
-    "https://api.openai.com/v1".into()
-}
-
 fn default_project() -> String {
     crate::default_project().to_string_lossy().into_owned()
 }
@@ -245,9 +231,6 @@ fn default_project() -> String {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            model: default_model(),
-            base_url: default_base_url(),
-            api_key: None,
             max_tokens: None,
             permissions: Vec::new(),
             auto_approve: false,
@@ -320,9 +303,9 @@ impl Settings {
         }
         ProviderConfig {
             name: "Default".into(),
-            base_url: self.base_url.clone(),
-            api_key: self.api_key.clone(),
-            model: self.model.clone(),
+            base_url: "https://api.openai.com/v1".into(),
+            api_key: None,
+            model: String::new(),
             priority: 100,
             enabled: true,
         }
@@ -342,14 +325,7 @@ impl Settings {
                 .max_by_key(|p| p.effective_priority())
                 .cloned()
         })
-        .unwrap_or_else(|| ProviderConfig {
-            name: "Default".into(),
-            base_url: self.base_url.clone(),
-            api_key: self.api_key.clone(),
-            model: self.model.clone(),
-            priority: 100,
-            enabled: true,
-        })
+        .unwrap_or_else(|| self.active_provider())
     }
 
     fn resolve_role_slot(&self, role: ModelRole, paths: &Paths) -> Option<ResolvedModel> {
@@ -405,14 +381,25 @@ impl Settings {
         fs::write(paths.settings_file(), serde_json::to_string_pretty(&clean).unwrap())
     }
 
-    /// Resolve API key from settings.
+    /// Resolve API key from the active provider.
     pub fn resolve_api_key(&self, _paths: &Paths) -> Option<String> {
-        self.api_key.as_ref().filter(|k| !k.is_empty()).cloned()
+        self.active_provider().api_key.filter(|k| !k.is_empty())
     }
 
-    /// Base URL from provider settings.
+    /// Base URL from the active provider.
     pub fn resolve_base_url(&self) -> String {
-        self.base_url.clone()
+        self.active_provider().base_url
+    }
+
+    pub fn primary_model(&self) -> String {
+        self.provider_chain(&Paths::default())
+            .first()
+            .map(|p| p.model.clone())
+            .or_else(|| {
+                let p = self.active_provider();
+                (!p.model.trim().is_empty()).then_some(p.model)
+            })
+            .unwrap_or_default()
     }
 }
 

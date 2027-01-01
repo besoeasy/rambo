@@ -144,11 +144,7 @@ pub(crate) fn configure_agent_for_prompt(
 }
 
 fn model_from_settings(host: &Host) -> String {
-    host.settings
-        .provider_chain(&host.paths)
-        .first()
-        .map(|p| p.model.clone())
-        .unwrap_or_else(|| host.settings.model.clone())
+    host.settings.primary_model()
 }
 
 fn open_or_create_session(project: &std::path::Path, paths: &Paths, session: Option<PathBuf>) -> Session {
@@ -208,14 +204,30 @@ fn cmd_config(model: Option<String>, base_url: Option<String>, api_key: Option<S
     let paths = Paths::default();
     let mut s = Settings::load(&paths);
     let mut changed = false;
-    if let Some(v) = model { s.model = v.clone(); if let Some(p)=s.providers.first_mut(){p.model=v;} changed=true; }
-    if let Some(v) = base_url { s.base_url = v.clone(); if let Some(p)=s.providers.first_mut(){p.base_url=v;} changed=true; }
-    if let Some(v) = api_key { s.api_key = Some(v.clone()); if let Some(p)=s.providers.first_mut(){p.api_key=Some(v);} changed=true; }
-    if let Some(v) = auto_approve { s.auto_approve = v; changed=true; }
+    if model.is_some() || base_url.is_some() || api_key.is_some() {
+        if s.providers.is_empty() {
+            s.providers.push(rambo_host::config::ProviderConfig {
+                name: "Default".into(),
+                base_url: base_url.clone().unwrap_or_else(|| "https://api.openai.com/v1".into()),
+                api_key: api_key.clone(),
+                model: model.clone().unwrap_or_default(),
+                priority: 100,
+                enabled: true,
+            });
+        } else {
+            let p = &mut s.providers[0];
+            if let Some(v) = model.clone() { p.model = v; }
+            if let Some(v) = base_url.clone() { p.base_url = v; }
+            if let Some(v) = api_key.clone() { p.api_key = Some(v); }
+        }
+        changed = true;
+    }
+    if let Some(v) = auto_approve { s.auto_approve = v; changed = true; }
     if changed { s.save(&paths).expect("save settings"); }
-    println!("model={}", s.model);
-    println!("base_url={}", s.base_url);
-    println!("api_key={}", if s.api_key.as_deref().unwrap_or("").is_empty() { "(not set)" } else { "(set)" });
+    let active = s.active_provider();
+    println!("model={}", active.model);
+    println!("base_url={}", active.base_url);
+    println!("api_key={}", if active.api_key.as_deref().unwrap_or("").is_empty() { "(not set)" } else { "(set)" });
     println!("auto_approve={}", s.auto_approve);
     println!("settings={}", paths.settings_file().display());
 }

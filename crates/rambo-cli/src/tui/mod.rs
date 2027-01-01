@@ -1053,8 +1053,6 @@ async fn handle_connect(
         });
         name
     };
-    settings.base_url = base_url.clone();
-    settings.api_key = info.api_key.clone();
     if let Err(e) = settings.save(&host.paths) {
         app.push_error(format!("Failed to save provider: {e}"));
         app.status = "Ready".into();
@@ -1157,7 +1155,6 @@ fn handle_model_save(
             p.model = info.model.clone();
         }
     }
-    settings.model = info.model.clone();
     if let Err(e) = settings.save(&host.paths) {
         app.push_error(format!("Failed to save model: {e}"));
         app.status = "Ready".into();

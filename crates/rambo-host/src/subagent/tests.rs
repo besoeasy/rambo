@@ -99,8 +99,14 @@ async fn explore_runner_calls_provider_with_readonly_tools() {
     });
 
     let mut settings = Settings::default();
-    settings.model = "mock-model".into();
-    settings.base_url = format!("http://{addr}/v1");
+    settings.providers = vec![rambo_host::config::ProviderConfig {
+        name: "mock".into(),
+        base_url: format!("http://{addr}/v1"),
+        api_key: None,
+        model: "mock-model".into(),
+        priority: 100,
+        enabled: true,
+    }];
     let paths = Paths::with_root(std::env::temp_dir().join(format!(
         "rambo-subagent-{}",
         std::process::id()

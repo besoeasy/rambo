@@ -141,7 +141,7 @@ fn provider_from_settings(host: &Host) -> Arc<dyn Provider> {
     Arc::new(FallbackProvider::new(entries)) as Arc<dyn Provider>
 }
 fn model_from_settings(host: &Host) -> String {
-    host.settings.provider_chain(&host.paths).first().map(|p| p.model.clone()).unwrap_or_else(|| host.settings.model.clone())
+    host.settings.primary_model()
 }
 fn open_or_create(project: &std::path::Path, paths: &Paths, session: Option<String>) -> Session {
     if let Some(p) = session { if let Ok(s)=Session::open(std::path::Path::new(&p)) { return s; } }
@@ -242,11 +242,12 @@ async fn health() -> Json<serde_json::Value> {
 async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
     auth(&headers, &state)?;
     let s = Settings::load(&Paths::default());
+    let active = s.active_provider();
     let providers: Vec<serde_json::Value> = s.providers.iter().map(redact_provider).collect();
     Ok(Json(serde_json::json!({
-        "model": s.model,
-        "base_url": s.base_url,
-        "has_api_key": s.api_key.as_deref().unwrap_or("").len() > 0,
+        "model": active.model,
+        "base_url": active.base_url,
+        "has_api_key": active.api_key.as_deref().map(|k| !k.trim().is_empty()).unwrap_or(false),
         "auto_approve": s.auto_approve,
         "providers": providers
     })))
@@ -258,9 +259,23 @@ async fn set_config(State(state): State<AppState>, headers: HeaderMap, Json(req)
         return Err(err(StatusCode::FORBIDDEN, "config mutation requires RAMBO_API_TOKEN"));
     }
     let mut s = Settings::load(&Paths::default());
-    if let Some(v)=req.model { s.model=v.clone(); if let Some(p)=s.providers.first_mut(){p.model=v;} }
-    if let Some(v)=req.base_url { s.base_url=v.clone(); if let Some(p)=s.providers.first_mut(){p.base_url=v;} }
-    if let Some(v)=req.api_key { s.api_key=Some(v.clone()); if let Some(p)=s.providers.first_mut(){p.api_key=Some(v);} }
+    if req.model.is_some() || req.base_url.is_some() || req.api_key.is_some() {
+        if s.providers.is_empty() {
+            s.providers.push(rambo_host::config::ProviderConfig {
+                name: "Default".into(),
+                base_url: req.base_url.clone().unwrap_or_else(|| "https://api.openai.com/v1".into()),
+                api_key: req.api_key.clone(),
+                model: req.model.clone().unwrap_or_default(),
+                priority: 100,
+                enabled: true,
+            });
+        } else {
+            let p = &mut s.providers[0];
+            if let Some(v)=req.model { p.model=v; }
+            if let Some(v)=req.base_url { p.base_url=v; }
+            if let Some(v)=req.api_key { p.api_key=Some(v); }
+        }
+    }
     if let Some(v)=req.auto_approve { s.auto_approve=v; }
     s.save(&Paths::default()).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(serde_json::json!({"ok":true})))
