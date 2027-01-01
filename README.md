@@ -62,6 +62,30 @@ rambo serve --addr 127.0.0.1:7337
 
 <img src="assets/tui.png" alt="Rambo TUI showing tool calls, a markdown answer, and the interactive composer" width="100%">
 
+## Plugins
+
+Rambo loads out-of-process plugins from `~/.rambo/plugins/` (or `$RAMBO_HOME/plugins/`) and `<project>/.rambo/plugins/`. Each plugin lives in its own directory with a `rambo.toml` manifest:
+
+```toml
+name = "hello"
+version = "0.1.0"
+protocol = 1
+entry = "plugin.py"
+interpreter = "python3" # optional; omit to run `entry` directly
+```
+
+**Protocol** (newline-delimited JSON-RPC 2.0 over stdio, one request per line):
+
+| Method | Params | Result |
+|---|---|---|
+| `initialize` | `{"protocol": 1, "name": "rambo"}` | `{"protocol": 1, "name": "<plugin>", "version": "..."}` |
+| `tools/list` | `{}` | `{"tools": [{"name","description","parameters"}, ...]}` |
+| `tools/call` | `{"name": "<tool>", "arguments": {...}}` | `{"content": "text", "isError": false}` |
+
+- **Namespacing:** the plugin declares short tool names (e.g. `add`); Rambo exposes them as `<plugin>/<tool>` (e.g. `math/add`) to avoid collisions. `tools/call` sends the short name back to the plugin.
+- **Results/errors:** `content` may be a string or an array of `{"text": ...}` items. Use `isError: true` for tool-level failures; JSON-RPC `error` is treated as a tool failure.
+- **Examples:** [`examples/plugins/hello`](examples/plugins/hello) (single tool) and [`examples/plugins/math`](examples/plugins/math) (multi-tool, namespacing).
+
 ## More
 
 - [Local API reference](api.md)
