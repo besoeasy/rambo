@@ -17,6 +17,7 @@ pub fn build_commands(prompts: &[PromptCommand]) -> Vec<CommandItem> {
         cmd("model", "Choose smart/balanced/small models"),
         cmd("setting", "Configure Rambo settings (search, etc.)"),
         cmd("settings", "Alias for /setting"),
+        cmd("feedback", "Send feedback or report an issue on GitHub"),
         cmd("btw", "Ask a side question about this conversation"),
         cmd("side", "Alias for /btw"),
         cmd("undo", "Restore project files from before the last turn"),
@@ -65,6 +66,9 @@ fn is_builtin(name: &str) -> bool {
             | "version"
             | "connect"
             | "model"
+            | "setting"
+            | "settings"
+            | "feedback"
             | "btw"
             | "side"
             | "undo"
@@ -221,5 +225,13 @@ mod tests {
             Some(("review", "src/a.rs"))
         );
         assert_eq!(parse_slash("/"), None);
+    }
+
+    #[test]
+    fn feedback_command_is_registered() {
+        let items = build_commands(&[]);
+        let cmd = find(&items, "feedback").expect("feedback command present");
+        assert_eq!(cmd.description, "Send feedback or report an issue on GitHub");
+        assert!(is_builtin("feedback"));
     }
 }

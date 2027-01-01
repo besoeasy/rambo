@@ -49,7 +49,7 @@ Rambo also checks GitHub Releases on startup and applies a verified update on th
 rambo
 ```
 
-Run `/connect` to add a provider, `/model` to choose a model, then describe what you want to build, fix, or understand.
+Run `/connect` to add a provider, `/model` to choose a model, then describe what you want to build, fix, or understand. Use `/feedback` to open a prefilled GitHub issue.
 
 For one-shot and automation workflows:
 

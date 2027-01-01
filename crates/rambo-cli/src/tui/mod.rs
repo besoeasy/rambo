@@ -430,6 +430,93 @@ fn session_label(session: &Session) -> String {
     stem.to_string()
 }
 
+fn percent_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn build_feedback_url(
+    summary: &str,
+    version: &str,
+    mode: &str,
+    model: &str,
+    provider: &str,
+) -> String {
+    let title = if summary.trim().is_empty() {
+        "Feedback: ".to_string()
+    } else {
+        let s = summary.trim();
+        if s.chars().count() > 120 {
+            let truncated: String = s.chars().take(117).collect();
+            format!("{truncated}...")
+        } else {
+            s.to_string()
+        }
+    };
+    let summary_line = if summary.trim().is_empty() {
+        "_Describe what happened._".to_string()
+    } else {
+        summary.trim().to_string()
+    };
+    let body = format!(
+        "## What happened\n{summary_line}\n\n## What I expected\n\n\n## Steps to reproduce\n1. \n\n## Context\n- Rambo: {version}\n- OS: {} ({})\n- Mode: {mode}\n- Model: {model}\n- Provider: {provider}\n\n> Sent from Rambo `/feedback`. Please review and remove anything you don't want to share.",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    );
+    let mut body = body;
+    if body.chars().count() > 6000 {
+        body = body.chars().take(6000).collect();
+        body.push_str("\n\n...[truncated]");
+    }
+    format!(
+        "https://github.com/besoeasy/rambo/issues/new?title={}&body={}",
+        percent_encode_component(&title),
+        percent_encode_component(&body),
+    )
+}
+
+fn open_in_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", "", url]);
+        c
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = url;
+        return Err("unsupported platform for browser open".to_string());
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_submit(
     text: String,
@@ -463,6 +550,37 @@ async fn handle_submit(
             }
             "version" => {
                 app.push_system(format!("Rambo {}", crate::VERSION));
+                return;
+            }
+            "feedback" => {
+                let summary = args.trim().to_string();
+                let provider = host.settings.active_provider();
+                let provider_name = if provider.name.trim().is_empty() {
+                    "default".to_string()
+                } else {
+                    provider.name.clone()
+                };
+                let mode = match app.mode {
+                    crate::tui::app::AgentMode::Build => "build",
+                    crate::tui::app::AgentMode::Plan => "plan",
+                };
+                let url = build_feedback_url(
+                    &summary,
+                    crate::VERSION,
+                    mode,
+                    &app.model,
+                    &provider_name,
+                );
+                match open_in_browser(&url) {
+                    Ok(()) => app.push_system(format!(
+                        "Opened GitHub feedback form in your browser.
+{url}"
+                    )),
+                    Err(e) => app.push_system(format!(
+                        "Could not open browser ({e}). Open this link to send feedback:
+{url}"
+                    )),
+                }
                 return;
             }
             "connect" => {
