@@ -430,6 +430,138 @@ fn session_label(session: &Session) -> String {
     stem.to_string()
 }
 
+pub(crate) fn redact_error_tail(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let mut redacted = redact_secrets_in_line(line);
+        // Re-run key redaction to catch multiple assignments on one line.
+        for _ in 0..4 {
+            let next = redact_secrets_in_line(&redacted);
+            if next == redacted {
+                break;
+            }
+            redacted = next;
+        }
+        out.push_str(&redacted);
+        if out.chars().count() >= max_chars {
+            break;
+        }
+    }
+    let truncated: String = out.chars().take(max_chars).collect();
+    if out.chars().count() > max_chars {
+        format!("{truncated}...[truncated]")
+    } else {
+        truncated
+    }
+}
+
+fn redact_secrets_in_line(line: &str) -> String {
+    let lower = line.to_lowercase();
+    if let Some(idx) = lower.find("authorization:") {
+        return format!("{} [REDACTED]", &line[..idx + "authorization:".len()]);
+    }
+    let mut s = line.to_string();
+    for key in [
+        "api_key",
+        "api-key",
+        "apikey",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "bearer",
+    ] {
+        s = redact_key_assignment(&s, key);
+    }
+    for prefix in ["sk-", "ghp_", "github_pat_", "AIza"] {
+        s = redact_prefixed_secret(&s, prefix);
+    }
+    s = redact_bearer_token(&s);
+    s
+}
+
+fn redact_bearer_token(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let Some(pos) = lower.find("bearer ") else {
+        return s.to_string();
+    };
+    // Skip if this looks like an assignment already handled (e.g. bearer=...)
+    if pos > 0 {
+        let prev = s.as_bytes()[pos - 1];
+        if prev == b'=' || prev == b':' {
+            return s.to_string();
+        }
+    }
+    let start = pos + "bearer ".len();
+    let rest = &s[start..];
+    let token_len = rest
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'' && *c != ',')
+        .map(|c| c.len_utf8())
+        .sum::<usize>();
+    if token_len < 6 {
+        return s.to_string();
+    }
+    format!("{}[REDACTED]{}", &s[..start], &s[start + token_len..])
+}
+
+fn redact_key_assignment(s: &str, key: &str) -> String {
+    let lower = s.to_lowercase();
+    let Some(pos) = lower.find(key) else {
+        return s.to_string();
+    };
+    let after_key = &s[pos + key.len()..];
+    let after_trim = after_key.trim_start();
+    let sep_len = after_key.len() - after_trim.len();
+    if !after_trim.starts_with('=') && !after_trim.starts_with(':') {
+        return s.to_string();
+    }
+    let value_start = pos + key.len() + sep_len + 1;
+    let rest = &s[value_start..];
+    let rest_trim = rest.trim_start();
+    let ws = rest.len() - rest_trim.len();
+    let token_len = rest_trim
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'' && *c != ',' && *c != ';')
+        .map(|c| c.len_utf8())
+        .sum::<usize>();
+    if token_len == 0 {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    out.push_str(&s[..value_start + ws]);
+    out.push_str("[REDACTED]");
+    out.push_str(&s[value_start + ws + token_len..]);
+    out
+}
+
+fn redact_prefixed_secret(s: &str, prefix: &str) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < s.len() {
+        if s[i..].starts_with(prefix) {
+            let token_len = s[i..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
+            if token_len > prefix.len() + 4 {
+                out.push_str(prefix);
+                out.push_str("[REDACTED]");
+                i += token_len;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 fn percent_encode_component(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for b in input.bytes() {
@@ -450,6 +582,7 @@ fn build_feedback_url(
     mode: &str,
     model: &str,
     provider: &str,
+    last_error: Option<&str>,
 ) -> String {
     let title = if summary.trim().is_empty() {
         "Feedback: ".to_string()
@@ -467,8 +600,15 @@ fn build_feedback_url(
     } else {
         summary.trim().to_string()
     };
+    let error_block = match last_error {
+        Some(err) if !err.trim().is_empty() => {
+            let redacted = redact_error_tail(err, 1200);
+            format!("## Last error / tool failure (redacted)\n```text\n{redacted}\n```\n\n")
+        }
+        _ => String::new(),
+    };
     let body = format!(
-        "## What happened\n{summary_line}\n\n## What I expected\n\n\n## Steps to reproduce\n1. \n\n## Context\n- Rambo: {version}\n- OS: {} ({})\n- Mode: {mode}\n- Model: {model}\n- Provider: {provider}\n\n> Sent from Rambo `/feedback`. Please review and remove anything you don't want to share.",
+        "## What happened\n{summary_line}\n\n## What I expected\n\n\n## Steps to reproduce\n1. \n\n{error_block}## Context\n- Rambo: {version}\n- OS: {} ({})\n- Mode: {mode}\n- Model: {model}\n- Provider: {provider}\n\n> Sent from Rambo `/feedback`. Please review and remove anything you don't want to share.",
         std::env::consts::OS,
         std::env::consts::ARCH,
     );
@@ -570,6 +710,7 @@ async fn handle_submit(
                     mode,
                     &app.model,
                     &provider_name,
+                    app.last_error.as_deref(),
                 );
                 match open_in_browser(&url) {
                     Ok(()) => app.push_system(format!(
@@ -1589,5 +1730,41 @@ impl Tool for TuiPermTool {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_feedback_url, redact_error_tail};
+
+    #[test]
+    fn redacts_secrets_and_truncates() {
+        let input = "api_key=sk-abcdef1234567890 token=hunter2 Bearer abc.def.ghi\nok";
+        let out = redact_error_tail(input, 200);
+        assert!(!out.contains("sk-abcdef1234567890"));
+        assert!(!out.contains("hunter2"));
+        assert!(!out.contains("abc.def.ghi"));
+        assert!(out.contains("[REDACTED]"));
+        assert!(out.contains("ok"));
+
+        let long = "x".repeat(50);
+        let truncated = redact_error_tail(&long, 10);
+        assert!(truncated.contains("...[truncated]"));
+    }
+
+    #[test]
+    fn feedback_url_includes_redacted_error() {
+        let url = build_feedback_url(
+            "crash on save",
+            "0.2603.0",
+            "build",
+            "gpt-test",
+            "default",
+            Some("tool shell failed: token=secret123"),
+        );
+        assert!(url.starts_with("https://github.com/besoeasy/rambo/issues/new?"));
+        assert!(url.contains("crash%20on%20save"));
+        assert!(!url.contains("secret123"));
+        assert!(url.contains("Last%20error"));
     }
 }

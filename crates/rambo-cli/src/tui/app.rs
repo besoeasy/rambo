@@ -254,6 +254,7 @@ pub struct App {
     pub search: Option<SearchState>,
     pub focus_entry: Option<usize>,
     pub turn_started: Option<Instant>,
+    pub last_error: Option<String>,
 }
 
 impl App {
@@ -319,6 +320,7 @@ impl App {
             search: None,
             focus_entry: None,
             turn_started: None,
+            last_error: None,
         };
         app.push_system("Type a prompt, / for commands, @ for files, or ! for shell. Ctrl+V pastes images. Tab completes, Ctrl+X exits.".into());
         app
@@ -2181,6 +2183,16 @@ impl App {
         content: Option<&str>,
     ) {
         let status = if is_error { "error" } else { "ok" };
+        if is_error {
+            let detail = content
+                .and_then(|c| crate::tui::tool_summary::result_detail(name, c, true))
+                .or_else(|| content.map(|c| c.to_string()))
+                .unwrap_or_else(|| "tool failed".to_string());
+            self.last_error = Some(crate::tui::redact_error_tail(
+                &format!("tool {name} failed: {detail}"),
+                1200,
+            ));
+        }
         if let Some(e) = self
             .entries
             .iter_mut()
@@ -2215,6 +2227,7 @@ impl App {
     }
 
     pub fn push_error(&mut self, text: String) {
+        self.last_error = Some(crate::tui::redact_error_tail(&text, 1200));
         self.entries.push(Entry::new(EntryKind::Error, text));
     }
 
