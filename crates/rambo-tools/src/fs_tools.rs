@@ -4,7 +4,7 @@ use globset::Glob;
 use ignore::WalkBuilder;
 use rambo_agent::{Tool, ToolContext, ToolResult};
 use rambo_ai::ToolDef;
-use regex::{Regex, RegexBuilder};
+use regex::RegexBuilder;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;

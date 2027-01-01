@@ -8,7 +8,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-fn client() -> reqwest::Client {
+pub(super) fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .user_agent("Mozilla/5.0 (X11; Linux x86_64) Rambo/0.1")
@@ -16,11 +16,11 @@ fn client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
-fn collapse_ws(s: &str) -> String {
+pub(super) fn collapse_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn decode_entities(s: &str) -> String {
+pub(super) fn decode_entities(s: &str) -> String {
     s.replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -70,7 +70,10 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-fn encode_query(s: &str) -> String {
+pub mod search;
+pub use search::WebSearchTool;
+
+pub(super) fn encode_query(s: &str) -> String {
     let mut out = String::new();
     for b in s.as_bytes() {
         match *b {
@@ -82,7 +85,7 @@ fn encode_query(s: &str) -> String {
     out
 }
 
-fn normalize_href(href: &str) -> String {
+pub(super) fn normalize_href(href: &str) -> String {
     let href = decode_entities(href);
     let raw = if let Some(pos) = href.find("uddg=") {
         let rest = &href[pos + 5..];
@@ -98,27 +101,6 @@ fn normalize_href(href: &str) -> String {
     } else {
         raw
     }
-}
-
-pub(crate) fn parse_ddg(html: &str, limit: usize) -> Vec<(String, String)> {
-    let re = Regex::new(r#"(?is)<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#).unwrap();
-    let re_alt = Regex::new(r#"(?is)<a[^>]*href="([^"]+)"[^>]*class="result__a"[^>]*>(.*?)</a>"#).unwrap();
-    let tags = Regex::new(r"(?s)<[^>]+>").unwrap();
-    let mut out = Vec::new();
-    for caps in re.captures_iter(html).chain(re_alt.captures_iter(html)) {
-        let href = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-        let title_raw = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-        let title = collapse_ws(&decode_entities(&tags.replace_all(title_raw, "")));
-        let url = normalize_href(href);
-        if title.is_empty() || url.is_empty() || out.iter().any(|(_, u)| u == &url) {
-            continue;
-        }
-        out.push((title, url));
-        if out.len() >= limit {
-            break;
-        }
-    }
-    out
 }
 
 pub struct WebFetchTool;
@@ -182,53 +164,6 @@ impl Tool for WebFetchTool {
                 ToolResult::ok(format!("URL: {final_url}\n\n{text}{note}"))
             }
             Err(e) => ToolResult::err(format!("fetch failed: {e}")),
-        }
-    }
-}
-
-pub struct WebSearchTool;
-
-#[async_trait::async_trait]
-impl Tool for WebSearchTool {
-    fn def(&self) -> ToolDef {
-        ToolDef {
-            name: "web_search".into(),
-            description: "Search the web for current information; returns result titles and URLs.".into(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "Search query"},
-                    "limit": {"type": "integer", "description": "Max results (default 6, max 10)"}
-                },
-                "required": ["query"]
-            }),
-        }
-    }
-    async fn execute(&self, args: &Value, _ctx: &ToolContext) -> ToolResult {
-        let Some(query) = arg_str(args, "query") else { return ToolResult::err("missing query") };
-        let query = query.trim();
-        if query.is_empty() {
-            return ToolResult::err("empty query");
-        }
-        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(6).clamp(1, 10) as usize;
-        let url = format!("https://html.duckduckgo.com/html/?q={}", encode_query(query));
-        match client().get(&url).send().await {
-            Ok(resp) if resp.status().is_success() => match resp.text().await {
-                Ok(html) => {
-                    let results = parse_ddg(&html, limit);
-                    if results.is_empty() {
-                        return ToolResult::ok(format!("No results found for: {query}"));
-                    }
-                    let mut out = format!("Search results for: {query}\n");
-                    for (i, (title, url)) in results.into_iter().enumerate() {
-                        out.push_str(&format!("\n{}. {}\n   {}", i + 1, title, url));
-                    }
-                    ToolResult::ok(out)
-                }
-                Err(e) => ToolResult::err(format!("search body failed: {e}")),
-            },
-            Ok(resp) => ToolResult::err(format!("search HTTP {}", resp.status())),
-            Err(e) => ToolResult::err(format!("search failed: {e}")),
         }
     }
 }
@@ -430,17 +365,6 @@ mod tests {
     fn strips_html_to_text() {
         let t = html_to_text("<html><style>x{}</style><body><h1>Hi</h1><p>A &amp; B</p></body></html>");
         assert_eq!(t, "Hi\nA & B");
-    }
-
-    #[test]
-    fn parses_ddg_results_and_uddg_links() {
-        let html = r#"<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1&amp;rut=x">Example <b>A</b></a>
-<a class="result__a" href="https://rust-lang.org/">Rust</a>"#;
-        let r = parse_ddg(html, 5);
-        assert_eq!(r.len(), 2);
-        assert_eq!(r[0].0, "Example A");
-        assert_eq!(r[0].1, "https://example.com/a?b=1");
-        assert_eq!(r[1].1, "https://rust-lang.org/");
     }
 
     #[test]
