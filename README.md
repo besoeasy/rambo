@@ -15,7 +15,9 @@
 
 ---
 
-Rambo is a fast, local-first coding agent designed for Linux workflows. It lives where you work — in the terminal — with a focused TUI, real tool use, and a local API for automation. No subscription, no hosted lock-in: bring your own OpenAI-compatible provider and stay in control.
+Rambo is a fast, local-first AI coding agent for Linux. It lives in your terminal, with real tool use, explicit permissions, and a workflow built for getting work done on your own machine.
+
+Built for authorized local work: when a request is ambiguous, Rambo asks for scope and takes safe, inspectable steps (read-only, dry-run, sandboxed) instead of blanket refusals. It doesn’t bypass model/provider safety policies — it makes intent, permissions, and execution transparent.
 
 <p align="center">
   <img src="assets/demo.gif" alt="Rambo demo showing a prompt, tool use, and a verified fix" width="100%">
@@ -23,12 +25,13 @@ Rambo is a fast, local-first coding agent designed for Linux workflows. It lives
 
 ## Built for serious work
 
+- **Low-friction, in control.** Permissioned tool use, visible actions, snapshots/undo, and sandboxed execution keep legitimate work moving without guesswork.
 - **Native, not noisy.** A Rust core with a purpose-built terminal interface — fast startup, low overhead, and a workflow that stays out of your way.
-- **Your models, your rules.** Connect any OpenAI-compatible provider. Pick the models you trust. No Rambo plan, no markup, no account.
-- **Capable by design.** Read and edit code, run commands, work across sessions, switch between build/review/debug modes, and delegate to subagents when the task calls for it.
-- **Clean by default.** When a task needs isolation, Rambo can run it inside disposable Podman environments so experiments don't clutter your host.
-- **Sees what you see.** Paste screenshots with Ctrl+V or attach images with `@path`, alongside text files and line ranges.
-- **Yours to extend.** Skills, prompts, plugins, MCP, and a local SSE API make Rambo fit your stack instead of boxing you into one.
+- **Your models, your rules.** Connect any OpenAI-compatible provider (`/connect`), pick smart/balanced/small models (`/model`). No Rambo plan, no markup, no account.
+- **Capable by design.** Read/edit/patch code, run commands, use git/LSP/web tools, work across sessions, and delegate to subagents when the task calls for it.
+- **Clean by default.** When a task needs isolation, Rambo runs it in disposable Podman environments so experiments don’t clutter your host.
+- **Configurable search.** `/setting` configures web search: `auto` parallel free-first search (DuckDuckGo, plus SearxNG/Brave/Serper when configured) or set SearxNG as default.
+- **Yours to extend.** Skills, prompts, plugins, MCP, and a local SSE API make Rambo fit your stack.
 
 ## Install
 
