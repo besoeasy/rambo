@@ -79,16 +79,6 @@ impl ProviderConfig {
     pub fn effective_priority(&self) -> u16 {
         self.priority.clamp(1, 1000)
     }
-    pub fn from_legacy(s: &Settings) -> Self {
-        Self {
-            name: "Default".into(),
-            base_url: s.base_url.clone(),
-            api_key: s.api_key.clone(),
-            model: s.model.clone(),
-            priority: 100,
-            enabled: true,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,7 +215,7 @@ pub struct Settings {
     /// When true, ask-level permission prompts are approved automatically.
     #[serde(default)]
     pub auto_approve: bool,
-    /// Ordered provider/model endpoints. Empty means legacy single-provider.
+    /// Ordered provider/model endpoints.
     #[serde(default)]
     pub providers: Vec<ProviderConfig>,
     /// Smart / balanced / small model roles selected via `/model`.
@@ -252,9 +242,6 @@ fn default_project() -> String {
     crate::default_project().to_string_lossy().into_owned()
 }
 
-/// Pre-rename default written into older settings.json files.
-const LEGACY_DEFAULT_PROJECT: &str = "/tmp/besoeasy-rambo";
-
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -279,73 +266,24 @@ impl Settings {
         let Ok(s) = fs::read_to_string(&file) else {
             return Self::default();
         };
-        let mut settings: Self = serde_json::from_str(&s).unwrap_or_default();
-        // Migrate the old default project; next save persists the new one.
-        if settings.default_project == LEGACY_DEFAULT_PROJECT {
-            settings.default_project = default_project();
-        }
-        if settings.providers.is_empty() {
-            settings.providers.push(ProviderConfig::from_legacy(&settings));
-        } else {
-            settings.sync_legacy_from_primary();
-        }
-        settings
+        serde_json::from_str(&s).unwrap_or_default()
     }
 
-    /// Keep legacy model/base_url/api_key mirroring the highest-priority
-    /// enabled provider (used by model discovery and the composer pill).
-    pub fn sync_legacy_from_primary(&mut self) {
-        if let Some(top) = self
-            .providers
-            .iter()
-            .filter(|p| p.enabled && !p.base_url.trim().is_empty() && !p.model.trim().is_empty())
-            .max_by_key(|p| p.effective_priority())
-        {
-            self.model = top.model.clone();
-            self.base_url = top.base_url.clone();
-            self.api_key = top.api_key.clone();
-        }
-    }
-
-    /// Whether a provider has been explicitly configured (via `/connect` or
-    /// settings/config). Fresh defaults do not count as a connected provider.
+    /// Whether a provider has been explicitly configured.
     pub fn has_provider(&self) -> bool {
-        if self
-            .providers
+        self.providers
             .iter()
             .any(|p| p.enabled && !p.base_url.trim().is_empty())
-        {
-            return true;
-        }
-        let legacy_key = self
-            .api_key
-            .as_deref()
-            .map(|k| !k.trim().is_empty())
-            .unwrap_or(false);
-        let legacy_base = !self.base_url.trim().is_empty()
-            && self.base_url.trim_end_matches('/') != default_base_url().trim_end_matches('/');
-        let legacy_model = !self.model.trim().is_empty() && self.model.trim() != default_model();
-        legacy_key || legacy_base || legacy_model
     }
 
-    /// Enabled providers sorted highest priority first. Falls back to legacy
-    /// single-provider settings if no provider entries are configured.
-    pub fn provider_chain(&self, paths: &Paths) -> Vec<ProviderConfig> {
+    /// Enabled providers sorted highest priority first.
+    pub fn provider_chain(&self, _paths: &Paths) -> Vec<ProviderConfig> {
         let mut list: Vec<ProviderConfig> = self
             .providers
             .iter()
             .filter(|p| p.enabled && !p.base_url.trim().is_empty() && !p.model.trim().is_empty())
             .cloned()
             .collect();
-        if list.is_empty() {
-            list.push(ProviderConfig::from_legacy(self));
-        }
-        let single = list.len() == 1;
-        for p in &mut list {
-            if p.api_key.as_deref().map_or(true, |k| k.trim().is_empty()) {
-                p.api_key = if single { self.resolve_api_key(paths) } else { None };
-            }
-        }
         for (i, p) in list.iter_mut().enumerate() {
             p.priority = p.effective_priority();
             if p.name.trim().is_empty() {
@@ -360,22 +298,9 @@ impl Settings {
         if self.roles.any() {
             return true;
         }
-        if self
-            .providers
+        self.providers
             .iter()
             .any(|p| p.enabled && !p.base_url.trim().is_empty() && !p.model.trim().is_empty())
-        {
-            return true;
-        }
-        let legacy_key = self
-            .api_key
-            .as_deref()
-            .map(|k| !k.trim().is_empty())
-            .unwrap_or(false);
-        let legacy_base = !self.base_url.trim().is_empty()
-            && self.base_url.trim_end_matches('/') != default_base_url().trim_end_matches('/');
-        let legacy_model = !self.model.trim().is_empty() && self.model.trim() != default_model();
-        legacy_key || legacy_base || legacy_model
     }
 
     /// Provider used for model discovery and `/model` selection.
@@ -391,32 +316,40 @@ impl Settings {
             if p.name.trim().is_empty() {
                 p.name = "Default".into();
             }
-            p
-        } else {
-            ProviderConfig::from_legacy(self)
+            return p;
+        }
+        ProviderConfig {
+            name: "Default".into(),
+            base_url: self.base_url.clone(),
+            api_key: self.api_key.clone(),
+            model: self.model.clone(),
+            priority: 100,
+            enabled: true,
         }
     }
 
-    fn resolve_provider_named(&self, name: Option<&str>, paths: &Paths) -> ProviderConfig {
-        let mut p = name
-            .and_then(|n| {
-                self.providers
-                    .iter()
-                    .find(|p| p.name == n && p.enabled && !p.base_url.trim().is_empty())
-                    .cloned()
-            })
-            .or_else(|| {
-                self.providers
-                    .iter()
-                    .filter(|p| p.enabled && !p.base_url.trim().is_empty())
-                    .max_by_key(|p| p.effective_priority())
-                    .cloned()
-            })
-            .unwrap_or_else(|| ProviderConfig::from_legacy(self));
-        if p.api_key.as_deref().map(|k| k.trim().is_empty()).unwrap_or(true) {
-            p.api_key = self.resolve_api_key(paths);
-        }
-        p
+    fn resolve_provider_named(&self, name: Option<&str>, _paths: &Paths) -> ProviderConfig {
+        name.and_then(|n| {
+            self.providers
+                .iter()
+                .find(|p| p.name == n && p.enabled && !p.base_url.trim().is_empty())
+                .cloned()
+        })
+        .or_else(|| {
+            self.providers
+                .iter()
+                .filter(|p| p.enabled && !p.base_url.trim().is_empty())
+                .max_by_key(|p| p.effective_priority())
+                .cloned()
+        })
+        .unwrap_or_else(|| ProviderConfig {
+            name: "Default".into(),
+            base_url: self.base_url.clone(),
+            api_key: self.api_key.clone(),
+            model: self.model.clone(),
+            priority: 100,
+            enabled: true,
+        })
     }
 
     fn resolve_role_slot(&self, role: ModelRole, paths: &Paths) -> Option<ResolvedModel> {
@@ -472,25 +405,9 @@ impl Settings {
         fs::write(paths.settings_file(), serde_json::to_string_pretty(&clean).unwrap())
     }
 
-    /// Resolve API key from settings or legacy auth.json.
-    pub fn resolve_api_key(&self, paths: &Paths) -> Option<String> {
-        if let Some(k) = &self.api_key {
-            if !k.is_empty() {
-                return Some(k.clone());
-            }
-        }
-        if let Ok(s) = fs::read_to_string(paths.auth_file()) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
-                for key in ["api_key", "OPENAI_API_KEY"] {
-                    if let Some(k) = v.get(key).and_then(|x| x.as_str()) {
-                        if !k.is_empty() {
-                            return Some(k.to_string());
-                        }
-                    }
-                }
-            }
-        }
-        None
+    /// Resolve API key from settings.
+    pub fn resolve_api_key(&self, _paths: &Paths) -> Option<String> {
+        self.api_key.as_ref().filter(|k| !k.is_empty()).cloned()
     }
 
     /// Base URL from provider settings.
@@ -554,35 +471,22 @@ mod provider_tests {
 
     #[test]
     fn priority_is_clamped_to_1_1000() {
-        let mut s = Settings {
+        let s = Settings {
             providers: vec![p("zero", 0, true), p("over", 2000, true)],
             ..Settings::default()
         };
-        s.sync_legacy_from_primary();
         let chain = s.provider_chain(&Paths::with_root("/tmp/rambo-test"));
         assert_eq!(chain[0].priority, 1000);
         assert_eq!(chain[1].priority, 1);
     }
 
     #[test]
-    fn single_provider_falls_back_to_legacy_key_resolution() {
-        let mut s = Settings::default();
-        s.api_key = Some("legacy-key".into());
-        s.providers = vec![p("one", 100, true)];
-        let chain = s.provider_chain(&Paths::with_root("/tmp/rambo-test"));
-        assert_eq!(chain[0].api_key.as_deref(), Some("legacy-key"));
-    }
-
-    #[test]
     fn fresh_defaults_are_not_a_configured_provider() {
         let s = Settings::default();
         assert!(!s.has_provider());
-        let mut keyed = Settings::default();
-        keyed.api_key = Some("sk-test".into());
-        assert!(keyed.has_provider());
-        let mut local = Settings::default();
-        local.base_url = "http://localhost:11434/v1".into();
-        assert!(local.has_provider());
+        let mut configured = Settings::default();
+        configured.providers = vec![p("p", 100, true)];
+        assert!(configured.has_provider());
     }
 
     #[test]
