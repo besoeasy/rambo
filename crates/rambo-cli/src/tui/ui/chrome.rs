@@ -501,6 +501,16 @@ fn composer_meta(app: &App, theme: &Theme) -> (String, Color, &'static str) {
         };
         return (format!("/model · {step}"), theme.warn, ph);
     }
+    if let Some(w) = &app.setting_wizard {
+        let (step, ph) = match w.step {
+            crate::tui::app::SettingStep::Section => ("Section", "↑/↓ to choose, Enter to open"),
+            crate::tui::app::SettingStep::SearchProvider => ("Search provider", "↑/↓ to choose"),
+            crate::tui::app::SettingStep::SearxngUrl => ("SearxNG URL (optional)", "http://127.0.0.1:8888"),
+            crate::tui::app::SettingStep::BraveKey => ("Brave API key (optional)", "BSA... (Enter to skip)"),
+            crate::tui::app::SettingStep::SerperKey => ("Serper API key (optional)", "key... (Enter to save)"),
+        };
+        return (format!("/setting · {step}"), theme.warn, ph);
+    }
     if app.shell_mode {
         return (
             "Shell · Enter run · Esc exit".into(),

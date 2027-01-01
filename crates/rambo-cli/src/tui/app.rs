@@ -106,6 +106,34 @@ pub struct ConnectWizard {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingStep {
+    Section,
+    SearchProvider,
+    SearxngUrl,
+    BraveKey,
+    SerperKey,
+}
+
+#[derive(Clone, Debug)]
+pub struct SettingWizard {
+    pub step: SettingStep,
+    pub section_selected: usize,
+    pub provider_selected: usize,
+    pub provider: String,
+    pub searxng_url: String,
+    pub brave_api_key: String,
+    pub serper_api_key: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SettingSaveInfo {
+    pub provider: String,
+    pub searxng_url: Option<String>,
+    pub brave_api_key: Option<String>,
+    pub serper_api_key: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryKind {
     User,
     Assistant,
@@ -162,6 +190,7 @@ pub enum AppAction {
     SubmitQueued(String),
     Connect(ConnectInfo),
     ModelSaved(ModelSaveInfo),
+    SettingSaved(SettingSaveInfo),
     ToggleMode,
     RefreshJobs,
     KillJob,
@@ -199,6 +228,7 @@ pub struct App {
     pub question_queue: VecDeque<QuestionPrompt>,
     pub connect: Option<ConnectWizard>,
     pub model_wizard: Option<ModelWizard>,
+    pub setting_wizard: Option<SettingWizard>,
     pub mode: AgentMode,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -264,6 +294,7 @@ impl App {
             question_queue: VecDeque::new(),
             connect: None,
             model_wizard: None,
+            setting_wizard: None,
             mode: AgentMode::Build,
             input_tokens: 0,
             output_tokens: 0,
@@ -568,6 +599,7 @@ impl App {
     fn modal_open(&self) -> bool {
         self.connect.is_some()
             || self.model_wizard.is_some()
+            || self.setting_wizard.is_some()
             || self.question.is_some()
             || self.permissions.front().is_some()
             || self.session_picker.is_some()
@@ -636,6 +668,9 @@ impl App {
         }
         if self.model_wizard.is_some() {
             return self.handle_model_key(key);
+        }
+        if self.setting_wizard.is_some() {
+            return self.handle_setting_key(key);
         }
         if self.question.is_some() {
             return self.handle_question_key(key);
@@ -1596,6 +1631,215 @@ impl App {
         }
     }
 
+    pub fn start_setting_wizard(&mut self, provider: String, searxng_url: String, brave_api_key: String, serper_api_key: String) {
+        self.setting_wizard = Some(SettingWizard {
+            step: SettingStep::Section,
+            section_selected: 0,
+            provider_selected: match provider.trim().to_ascii_lowercase().as_str() {
+                "duckduckgo" | "ddg" => 1,
+                "searxng" => 2,
+                "brave" => 3,
+                "serper" => 4,
+                _ => 0,
+            },
+            provider,
+            searxng_url,
+            brave_api_key,
+            serper_api_key,
+        });
+        self.set_input_text(String::new());
+        self.suggestions.clear();
+        self.show_suggestions = false;
+        self.selected = 0;
+        self.status = "Settings".into();
+        self.push_system("Settings — select a section. (Search configures web_search; more sections can be added later.)".into());
+    }
+
+    fn setting_sections() -> Vec<&'static str> {
+        vec!["Search (web search providers / keys / SearxNG)"]
+    }
+    fn setting_providers() -> Vec<&'static str> {
+        vec!["auto (parallel, free-first)", "duckduckgo (free)", "searxng (self-hosted/free)", "brave (API key)", "serper (API key)"]
+    }
+    fn setting_provider_value(idx: usize) -> &'static str {
+        match idx { 1 => "duckduckgo", 2 => "searxng", 3 => "brave", 4 => "serper", _ => "auto" }
+    }
+
+    pub fn setting_popup_options(&self) -> Vec<String> {
+        let Some(w) = &self.setting_wizard else { return Vec::new(); };
+        match w.step {
+            SettingStep::Section => Self::setting_sections().into_iter().map(|s| s.to_string()).collect(),
+            SettingStep::SearchProvider => Self::setting_providers().into_iter().map(|s| s.to_string()).collect(),
+            _ => Vec::new(),
+        }
+    }
+    pub fn setting_popup_title(&self) -> String {
+        let Some(w) = &self.setting_wizard else { return String::new(); };
+        match w.step {
+            SettingStep::Section => " /setting · Section ".into(),
+            SettingStep::SearchProvider => " /setting · Search provider ".into(),
+            SettingStep::SearxngUrl => " /setting · SearxNG URL ".into(),
+            SettingStep::BraveKey => " /setting · Brave API key ".into(),
+            SettingStep::SerperKey => " /setting · Serper API key ".into(),
+        }
+    }
+    pub fn setting_popup_height(&self) -> u16 {
+        let Some(w) = &self.setting_wizard else { return 0; };
+        match w.step {
+            SettingStep::Section => (Self::setting_sections().len() as u16) + 2,
+            SettingStep::SearchProvider => (Self::setting_providers().len() as u16) + 2,
+            _ => 0,
+        }
+    }
+
+    fn handle_setting_key(&mut self, key: KeyEvent) -> AppAction {
+        let Some(step) = self.setting_wizard.as_ref().map(|w| w.step) else { return AppAction::None; };
+        match key.code {
+            KeyCode::Esc => {
+                match step {
+                    SettingStep::Section => {
+                        self.setting_wizard = None;
+                        self.set_input_text(String::new());
+                        self.status = "Ready".into();
+                        self.push_system("Settings cancelled.".into());
+                    }
+                    SettingStep::SearchProvider => {
+                        if let Some(w) = self.setting_wizard.as_mut() { w.step = SettingStep::Section; }
+                        self.set_input_text(String::new());
+                        self.status = "Settings".into();
+                    }
+                    SettingStep::SearxngUrl => {
+                        let v = self.input_string().trim().to_string();
+                        if let Some(w) = self.setting_wizard.as_mut() { w.searxng_url = v; w.step = SettingStep::SearchProvider; }
+                        self.set_input_text(String::new());
+                        self.status = "Settings: provider".into();
+                    }
+                    SettingStep::BraveKey => {
+                        let v = self.input_string().trim().to_string();
+                        if let Some(w) = self.setting_wizard.as_mut() { w.brave_api_key = v; w.step = SettingStep::SearxngUrl; w.searxng_url = w.searxng_url.clone(); }
+                        let prev = self.setting_wizard.as_ref().map(|w| w.searxng_url.clone()).unwrap_or_default();
+                        self.set_input_text(prev);
+                        self.status = "Settings: SearxNG URL".into();
+                    }
+                    SettingStep::SerperKey => {
+                        let v = self.input_string().trim().to_string();
+                        if let Some(w) = self.setting_wizard.as_mut() { w.serper_api_key = v; w.step = SettingStep::BraveKey; }
+                        let prev = self.setting_wizard.as_ref().map(|w| w.brave_api_key.clone()).unwrap_or_default();
+                        self.set_input_text(prev);
+                        self.status = "Settings: Brave key".into();
+                    }
+                }
+                AppAction::None
+            }
+            KeyCode::Up if matches!(step, SettingStep::Section | SettingStep::SearchProvider) => {
+                if let Some(w) = self.setting_wizard.as_mut() {
+                    let len = if matches!(step, SettingStep::Section) { Self::setting_sections().len() } else { Self::setting_providers().len() };
+                    let sel = if matches!(step, SettingStep::Section) { &mut w.section_selected } else { &mut w.provider_selected };
+                    if len > 0 { *sel = if *sel == 0 { len - 1 } else { *sel - 1 }; }
+                }
+                AppAction::None
+            }
+            KeyCode::Down if matches!(step, SettingStep::Section | SettingStep::SearchProvider) => {
+                if let Some(w) = self.setting_wizard.as_mut() {
+                    let len = if matches!(step, SettingStep::Section) { Self::setting_sections().len() } else { Self::setting_providers().len() };
+                    let sel = if matches!(step, SettingStep::Section) { &mut w.section_selected } else { &mut w.provider_selected };
+                    if len > 0 { *sel = (*sel + 1) % len; }
+                }
+                AppAction::None
+            }
+            KeyCode::Enter => match step {
+                SettingStep::Section => {
+                    let idx = self.setting_wizard.as_ref().map(|w| w.section_selected).unwrap_or(0);
+                    if idx == 0 {
+                        if let Some(w) = self.setting_wizard.as_mut() { w.step = SettingStep::SearchProvider; }
+                        self.status = "Settings: provider".into();
+                        self.push_system("Select web search provider. 'auto' uses free providers in parallel (DDG always, SearxNG if URL set, Brave/Serper if keys set).".into());
+                    }
+                    AppAction::None
+                }
+                SettingStep::SearchProvider => {
+                    let idx = self.setting_wizard.as_ref().map(|w| w.provider_selected).unwrap_or(0);
+                    let value = Self::setting_provider_value(idx).to_string();
+                    let url = self.setting_wizard.as_ref().map(|w| w.searxng_url.clone()).unwrap_or_default();
+                    if let Some(w) = self.setting_wizard.as_mut() { w.provider = value; w.step = SettingStep::SearxngUrl; }
+                    self.set_input_text(url);
+                    self.status = "Settings: SearxNG URL".into();
+                    self.push_system("SearxNG URL (optional). Example: http://127.0.0.1:8888. Leave empty to skip.".into());
+                    AppAction::None
+                }
+                SettingStep::SearxngUrl => {
+                    let v = self.input_string().trim().trim_end_matches('/').to_string();
+                    if !v.is_empty() && !(v.starts_with("http://") || v.starts_with("https://")) {
+                        self.push_error("SearxNG URL must start with http:// or https:// (or be empty)".into());
+                        return AppAction::None;
+                    }
+                    let prev = self.setting_wizard.as_ref().map(|w| w.brave_api_key.clone()).unwrap_or_default();
+                    if let Some(w) = self.setting_wizard.as_mut() { w.searxng_url = v; w.step = SettingStep::BraveKey; }
+                    self.set_input_text(prev);
+                    self.status = "Settings: Brave key".into();
+                    self.push_system("Brave API key (optional). Leave empty to skip.".into());
+                    AppAction::None
+                }
+                SettingStep::BraveKey => {
+                    let v = self.input_string().trim().to_string();
+                    let prev = self.setting_wizard.as_ref().map(|w| w.serper_api_key.clone()).unwrap_or_default();
+                    if let Some(w) = self.setting_wizard.as_mut() { w.brave_api_key = v; w.step = SettingStep::SerperKey; }
+                    self.set_input_text(prev);
+                    self.status = "Settings: Serper key".into();
+                    self.push_system("Serper API key (optional). Enter to save settings.".into());
+                    AppAction::None
+                }
+                SettingStep::SerperKey => {
+                    let v = self.input_string().trim().to_string();
+                    let Some(mut w) = self.setting_wizard.take() else { return AppAction::None; };
+                    w.serper_api_key = v;
+                    self.set_input_text(String::new());
+                    self.status = "Saving settings…".into();
+                    AppAction::SettingSaved(SettingSaveInfo {
+                        provider: w.provider,
+                        searxng_url: if w.searxng_url.trim().is_empty() { None } else { Some(w.searxng_url) },
+                        brave_api_key: if w.brave_api_key.trim().is_empty() { None } else { Some(w.brave_api_key) },
+                        serper_api_key: if w.serper_api_key.trim().is_empty() { None } else { Some(w.serper_api_key) },
+                    })
+                }
+            },
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if !matches!(step, SettingStep::Section | SettingStep::SearchProvider) {
+                    self.set_input_text(String::new());
+                }
+                AppAction::None
+            }
+            KeyCode::Char(c)
+                if !matches!(step, SettingStep::Section | SettingStep::SearchProvider)
+                    && !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.input.insert(self.cursor, c);
+                self.cursor += 1;
+                AppAction::None
+            }
+            KeyCode::Backspace if !matches!(step, SettingStep::Section | SettingStep::SearchProvider) => {
+                if self.cursor > 0 { self.cursor -= 1; self.input.remove(self.cursor); }
+                AppAction::None
+            }
+            KeyCode::Delete if !matches!(step, SettingStep::Section | SettingStep::SearchProvider) => {
+                if self.cursor < self.input.len() { self.input.remove(self.cursor); }
+                AppAction::None
+            }
+            KeyCode::Left if !matches!(step, SettingStep::Section | SettingStep::SearchProvider) => {
+                self.cursor = self.cursor.saturating_sub(1);
+                AppAction::None
+            }
+            KeyCode::Right if !matches!(step, SettingStep::Section | SettingStep::SearchProvider) => {
+                if self.cursor < self.input.len() { self.cursor += 1; }
+                AppAction::None
+            }
+            KeyCode::Home if !matches!(step, SettingStep::Section | SettingStep::SearchProvider) => { self.cursor = 0; AppAction::None }
+            KeyCode::End if !matches!(step, SettingStep::Section | SettingStep::SearchProvider) => { self.cursor = self.input.len(); AppAction::None }
+            _ => AppAction::None,
+        }
+    }
+
     fn handle_connect_key(&mut self, key: KeyEvent) -> AppAction {
         let Some(step) = self.connect.as_ref().map(|w| w.step) else {
             return AppAction::None;
@@ -1865,7 +2109,7 @@ impl App {
             }
             return;
         }
-        let single_line = self.connect.is_some() || self.model_wizard.is_some();
+        let single_line = self.connect.is_some() || self.model_wizard.is_some() || self.setting_wizard.is_some();
         let cleaned = if single_line {
             normalized.replace('\n', " ")
         } else {

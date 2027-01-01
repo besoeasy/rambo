@@ -226,6 +226,34 @@ pub fn draw_model_picker(frame: &mut Frame, area: Rect, app: &App, theme: &Theme
     );
 }
 
+pub fn draw_setting_picker(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let Some(wiz) = &app.setting_wizard else { return; };
+    let visible = area.height.saturating_sub(2) as usize;
+    if visible == 0 { return; }
+    let items = app.setting_popup_options();
+    let selected = match wiz.step {
+        crate::tui::app::SettingStep::Section => wiz.section_selected,
+        crate::tui::app::SettingStep::SearchProvider => wiz.provider_selected,
+        _ => 0,
+    };
+    let start = selected.saturating_sub(visible.saturating_sub(1));
+    let inner_w = area.width.saturating_sub(2) as usize;
+    let mut lines = Vec::new();
+    for (i, item) in items.iter().enumerate().skip(start).take(visible) {
+        let is_sel = i == selected;
+        let bg = if is_sel { theme.warn } else { Color::Reset };
+        let fg = if is_sel { theme.chip_fg } else { theme.text };
+        let row_style = if is_sel { Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD) } else { Style::new().fg(fg) };
+        let mut spans = vec![Span::styled(if is_sel { "▸ " } else { "  " }, if is_sel { row_style } else { Style::new().fg(theme.faint) })];
+        spans.push(Span::styled(item.clone(), row_style));
+        let used = if is_sel { 2 + item.chars().count() } else { 2 + item.chars().count() };
+        if used < inner_w { spans.push(Span::styled(" ".repeat(inner_w - used), if is_sel { Style::new().bg(bg) } else { Style::new() })); }
+        lines.push(Line::from(spans));
+    }
+    let title = app.setting_popup_title();
+    frame.render_widget(Paragraph::new(lines).block(theme.panel(title, theme.accent_dim)), area);
+}
+
 pub fn draw_next_actions(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     let focused = app.next_selected.is_some();
     let inner_w = area.width.saturating_sub(2) as usize;

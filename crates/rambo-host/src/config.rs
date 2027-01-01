@@ -190,6 +190,26 @@ pub struct ResolvedModel {
     pub features: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct WebSearchSettings {
+    /// auto, duckduckgo, searxng, brave, serper
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub searxng_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brave_api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serper_api_key: Option<String>,
+}
+
+impl WebSearchSettings {
+    pub fn provider_or_auto(&self) -> &str {
+        let p = self.provider.trim();
+        if p.is_empty() { "auto" } else { p }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_model")]
@@ -215,6 +235,9 @@ pub struct Settings {
     pub default_project: String,
     #[serde(default)]
     pub enable_bundled_path: bool,
+    /// Web search provider configuration.
+    #[serde(default)]
+    pub web_search: WebSearchSettings,
 }
 
 fn default_model() -> String {
@@ -245,6 +268,7 @@ impl Default for Settings {
             roles: ModelRoles::default(),
             default_project: default_project(),
             enable_bundled_path: true,
+            web_search: WebSearchSettings::default(),
         }
     }
 }

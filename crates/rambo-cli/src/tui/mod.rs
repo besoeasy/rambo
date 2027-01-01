@@ -15,6 +15,7 @@ mod ui;
 
 use app::{
     AgentMode, App, AppAction, ConnectInfo, PermissionDecision, PermissionPrompt, QuestionPrompt,
+    SettingSaveInfo,
 };
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
 use crossterm::execute;
@@ -305,6 +306,7 @@ pub async fn run(
                                 &ev_tx,
                                 yes,
                             ),
+                            AppAction::SettingSaved(info) => handle_setting_save(info, &mut app, &mut host),
                             AppAction::Connect(info) => handle_connect(
                                 info,
                                 &mut app,
@@ -484,6 +486,20 @@ async fn handle_submit(
                     top.api_key.clone().unwrap_or_default(),
                     top.effective_priority().to_string(),
                     prefill,
+                );
+                return;
+            }
+            "setting" | "settings" => {
+                if app.busy {
+                    app.push_system("Wait for the current turn before changing settings.".into());
+                    return;
+                }
+                let ws = &host.settings.web_search;
+                app.start_setting_wizard(
+                    ws.provider.clone(),
+                    ws.searxng_url.clone().unwrap_or_default(),
+                    ws.brave_api_key.clone().unwrap_or_default(),
+                    ws.serper_api_key.clone().unwrap_or_default(),
                 );
                 return;
             }
@@ -824,6 +840,26 @@ async fn handle_connect(
         });
         app.start_model_wizard(provider.name, models, existing);
     }
+}
+
+fn handle_setting_save(info: SettingSaveInfo, app: &mut App, host: &mut Host) {
+    let mut settings = host.settings.clone();
+    settings.web_search.provider = info.provider.clone();
+    settings.web_search.searxng_url = info.searxng_url.clone();
+    settings.web_search.brave_api_key = info.brave_api_key.clone();
+    settings.web_search.serper_api_key = info.serper_api_key.clone();
+    if let Err(e) = settings.save(&host.paths) {
+        app.push_error(format!("Failed to save settings: {e}"));
+        app.status = "Ready".into();
+        return;
+    }
+    host.settings = rambo_host::Settings::load(&host.paths);
+    app.status = "Ready".into();
+    let mut parts = vec![format!("provider={}", info.provider)];
+    if let Some(u) = &info.searxng_url { parts.push(format!("searxng_url={u}")); }
+    parts.push(format!("brave_api_key={}", if info.brave_api_key.is_some() { "set" } else { "not set" }));
+    parts.push(format!("serper_api_key={}", if info.serper_api_key.is_some() { "set" } else { "not set" }));
+    app.push_system(format!("Saved web search settings: {}", parts.join(", ")));
 }
 
 fn handle_model_save(

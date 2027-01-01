@@ -31,10 +31,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .as_ref()
         .map(|w| w.popup_height().min(max_popup))
         .unwrap_or(0);
-    let popup_h = suggest_h.max(file_h).max(wizard_h);
+    let setting_h = if app.setting_wizard.is_some() {
+        app.setting_popup_height().min(max_popup)
+    } else {
+        0
+    };
+    let popup_h = suggest_h.max(file_h).max(wizard_h).max(setting_h);
     let has_next = !app.next_actions.is_empty()
         && app.connect.is_none()
         && app.model_wizard.is_none()
+        && app.setting_wizard.is_none()
         && app.question.is_none();
     let next_h = if has_next {
         if area.height >= 10 {
@@ -71,6 +77,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if popup_h > 0 {
         if wizard_h > 0 {
             panels::draw_model_picker(frame, chunks[2], app, &theme);
+        } else if setting_h > 0 {
+            panels::draw_setting_picker(frame, chunks[2], app, &theme);
         } else if file_h > 0 {
             panels::draw_file_suggestions(frame, chunks[2], app, &theme);
         } else {
