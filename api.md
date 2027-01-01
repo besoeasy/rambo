@@ -15,6 +15,12 @@ rambo serve --addr 127.0.0.1:7337
 
 When set, send `Authorization: Bearer <token>` on every request.
 
+Security notes:
+- Non-loopback bind is refused unless `--allow-remote` is set **and** `RAMBO_API_TOKEN` is configured.
+- `POST /config` requires `RAMBO_API_TOKEN`.
+- Request `yes:true` auto-approval is ignored unless `RAMBO_API_ALLOW_YES=1` is set on the server.
+- Without a token, mutating browser requests from non-loopback Origins are blocked.
+
 Base URL (default): `http://127.0.0.1:7337`
 
 ## Endpoints

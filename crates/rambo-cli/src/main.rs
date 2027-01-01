@@ -68,6 +68,9 @@ enum Commands {
     Serve {
         #[arg(long, default_value = "127.0.0.1:7337")]
         addr: String,
+        /// Allow binding to non-loopback addresses (requires RAMBO_API_TOKEN)
+        #[arg(long)]
+        allow_remote: bool,
     },
 }
 
@@ -197,7 +200,7 @@ async fn main() {
                 eprintln!("tui error: {e}");
             }
         }
-        Commands::Serve { addr } => serve::serve(addr).await,
+        Commands::Serve { addr, allow_remote } => serve::serve(addr, allow_remote).await,
     }
 }
 
