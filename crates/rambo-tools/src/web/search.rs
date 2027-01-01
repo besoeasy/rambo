@@ -8,6 +8,7 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Provider {
+    Auto,
     DuckDuckGo,
     Searxng,
     Brave,
@@ -17,7 +18,8 @@ enum Provider {
 impl Provider {
     fn from_name(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
-            "" | "duckduckgo" | "ddg" => Some(Self::DuckDuckGo),
+            "" | "auto" => Some(Self::Auto),
+            "duckduckgo" | "ddg" => Some(Self::DuckDuckGo),
             "searxng" => Some(Self::Searxng),
             "brave" => Some(Self::Brave),
             "serper" => Some(Self::Serper),
@@ -27,6 +29,7 @@ impl Provider {
 
     fn as_str(self) -> &'static str {
         match self {
+            Self::Auto => "auto",
             Self::DuckDuckGo => "duckduckgo",
             Self::Searxng => "searxng",
             Self::Brave => "brave",
@@ -39,7 +42,7 @@ fn env_provider() -> Provider {
     std::env::var("RAMBO_WEB_SEARCH_PROVIDER")
         .ok()
         .and_then(|v| Provider::from_name(&v))
-        .unwrap_or(Provider::DuckDuckGo)
+        .unwrap_or(Provider::Auto)
 }
 
 pub(crate) fn parse_ddg(html: &str, limit: usize) -> Vec<(String, String)> {
@@ -179,8 +182,86 @@ async fn search_serper(query: &str, limit: usize) -> Result<Vec<(String, String)
     Ok(results_from_array(&arr, limit))
 }
 
+fn has_searxng() -> bool {
+    std::env::var("RAMBO_WEB_SEARCH_URL").ok().map(|s| !s.trim().is_empty()).unwrap_or(false)
+}
+fn has_api_key() -> bool {
+    std::env::var("RAMBO_WEB_SEARCH_API_KEY").ok().map(|s| !s.trim().is_empty()).unwrap_or(false)
+}
+
+fn merge_results(groups: Vec<(Provider, Vec<(String, String)>)>, limit: usize) -> Vec<(String, String, String)> {
+    // Round-robin merge to balance providers, dedupe by URL.
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    let mut iters: Vec<(Provider, std::vec::IntoIter<(String, String)>)> =
+        groups.into_iter().map(|(p, v)| (p, v.into_iter())).collect();
+    loop {
+        let mut added = false;
+        for (p, it) in iters.iter_mut() {
+            while let Some((title, url)) = it.next() {
+                if out.iter().any(|(_, u, _)| u == &url) { continue; }
+                out.push((title, url, p.as_str().to_string()));
+                added = true;
+                break;
+            }
+            if out.len() >= limit { return out; }
+        }
+        if !added { break; }
+    }
+    out
+}
+
+async fn search_auto(query: &str, limit: usize) -> Result<(Vec<(String, String, String)>, Vec<String>), String> {
+    let mut tasks = Vec::new();
+    // Always include free DDG.
+    tasks.push((Provider::DuckDuckGo, tokio::spawn({
+        let q = query.to_string();
+        async move { search_ddg(&q, limit).await }
+    })));
+    // Free if configured: SearxNG instance.
+    if has_searxng() {
+        tasks.push((Provider::Searxng, tokio::spawn({
+            let q = query.to_string();
+            async move { search_searxng(&q, limit).await }
+        })));
+    }
+    // Keyed providers only when configured.
+    if has_api_key() {
+        tasks.push((Provider::Brave, tokio::spawn({
+            let q = query.to_string();
+            async move { search_brave(&q, limit).await }
+        })));
+        tasks.push((Provider::Serper, tokio::spawn({
+            let q = query.to_string();
+            async move { search_serper(&q, limit).await }
+        })));
+    }
+
+    let mut groups = Vec::new();
+    let mut errors = Vec::new();
+    for (provider, handle) in tasks {
+        match handle.await {
+            Ok(Ok(results)) if !results.is_empty() => groups.push((provider, results)),
+            Ok(Ok(_)) => errors.push(format!("{}: no results", provider.as_str())),
+            Ok(Err(e)) => errors.push(format!("{}: {e}", provider.as_str())),
+            Err(e) => errors.push(format!("{}: task failed: {e}", provider.as_str())),
+        }
+    }
+    let merged = merge_results(groups, limit);
+    if merged.is_empty() {
+        if errors.is_empty() {
+            return Err("no results".into());
+        }
+        return Err(errors.join(" | "));
+    }
+    Ok((merged, errors))
+}
+
 async fn search_with_provider(provider: Provider, query: &str, limit: usize) -> Result<Vec<(String, String)>, String> {
     match provider {
+        Provider::Auto => {
+            let (merged, _errs) = search_auto(query, limit).await?;
+            Ok(merged.into_iter().map(|(t, u, _)| (t, u)).collect())
+        }
         Provider::DuckDuckGo => search_ddg(query, limit).await,
         Provider::Searxng => search_searxng(query, limit).await,
         Provider::Brave => search_brave(query, limit).await,
@@ -193,11 +274,23 @@ fn format_results(query: &str, provider: Provider, results: Vec<(String, String)
         return format!("No results found for: {query} (provider: {})", provider.as_str());
     }
     let mut out = format!("Search results for: {query}\nProvider: {}", provider.as_str());
-    if let Some(n) = note {
-        out.push_str(&format!("\nNote: {n}"));
-    }
+    if let Some(n) = note { out.push_str(&format!("\nNote: {n}")); }
     for (i, (title, url)) in results.into_iter().enumerate() {
         out.push_str(&format!("\n\n{}. {}\n   {}", i + 1, title, url));
+    }
+    out
+}
+
+fn format_auto_results(query: &str, results: Vec<(String, String, String)>, errors: &[String]) -> String {
+    if results.is_empty() {
+        return format!("No results found for: {query} (provider: auto)");
+    }
+    let mut out = format!("Search results for: {query}\nProvider: auto (parallel)");
+    if !errors.is_empty() {
+        out.push_str(&format!("\nNotes: {}", errors.join(" | ")));
+    }
+    for (i, (title, url, src)) in results.into_iter().enumerate() {
+        out.push_str(&format!("\n\n{}. {}\n   {}\n   source: {}", i + 1, title, url, src));
     }
     out
 }
@@ -209,13 +302,13 @@ impl Tool for WebSearchTool {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "web_search".into(),
-            description: "Search the web for current information. Configurable via RAMBO_WEB_SEARCH_PROVIDER (duckduckgo|searxng|brave|serper), RAMBO_WEB_SEARCH_URL (searxng), RAMBO_WEB_SEARCH_API_KEY (brave/serper). Falls back to DuckDuckGo on provider failure.".into(),
+            description: "Search the web. provider=auto (default) runs free/available providers in parallel and dedupes (DuckDuckGo always; SearxNG if RAMBO_WEB_SEARCH_URL set; Brave/Serper if RAMBO_WEB_SEARCH_API_KEY set). Configure via RAMBO_WEB_SEARCH_PROVIDER/URL/API_KEY or provider arg. Falls back to DuckDuckGo on provider failure.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "Search query"},
                     "limit": {"type": "integer", "description": "Max results (default 6, max 10)"},
-                    "provider": {"type": "string", "description": "Optional override: duckduckgo, searxng, brave, serper"}
+                    "provider": {"type": "string", "description": "Optional override: auto, duckduckgo, searxng, brave, serper"}
                 },
                 "required": ["query"]
             }),
@@ -230,11 +323,18 @@ impl Tool for WebSearchTool {
         let provider = if let Some(p) = arg_str(args, "provider") {
             match Provider::from_name(&p) {
                 Some(v) => v,
-                None => return ToolResult::err(format!("unknown provider: {p} (use duckduckgo, searxng, brave, serper)")),
+                None => return ToolResult::err(format!("unknown provider: {p} (use auto, duckduckgo, searxng, brave, serper)")),
             }
         } else {
             env_provider()
         };
+
+        if provider == Provider::Auto {
+            return match search_auto(query, limit).await {
+                Ok((results, errors)) => ToolResult::ok(format_auto_results(query, results, &errors)),
+                Err(e) => ToolResult::err(e),
+            };
+        }
 
         match search_with_provider(provider, query, limit).await {
             Ok(results) => ToolResult::ok(format_results(query, provider, results, None)),
@@ -245,7 +345,7 @@ impl Tool for WebSearchTool {
                             query,
                             Provider::DuckDuckGo,
                             results,
-                            Some(&format!("{provider:?} failed ({e}); fell back to DuckDuckGo")),
+                            Some(&format!("{} failed ({e}); fell back to DuckDuckGo", provider.as_str())),
                         )),
                         Err(ddg_err) => ToolResult::err(format!("{e}; DDG fallback also failed: {ddg_err}")),
                     }
@@ -270,5 +370,18 @@ mod tests {
         assert_eq!(r[0].0, "Example A");
         assert_eq!(r[0].1, "https://example.com/a?b=1");
         assert_eq!(r[1].1, "https://rust-lang.org/");
+    }
+
+    #[test]
+    fn merges_and_dedupes_auto_results() {
+        let groups = vec![
+            (Provider::DuckDuckGo, vec![("A".into(), "https://a.com".into()), ("B".into(), "https://b.com".into())]),
+            (Provider::Searxng, vec![("A2".into(), "https://a.com".into()), ("C".into(), "https://c.com".into())]),
+        ];
+        let merged = merge_results(groups, 10);
+        let urls: Vec<_> = merged.iter().map(|(_, u, _)| u.as_str()).collect();
+        assert_eq!(urls, vec!["https://a.com", "https://c.com", "https://b.com"]);
+        assert_eq!(merged[0].2, "duckduckgo");
+        assert_eq!(merged[1].2, "searxng");
     }
 }
