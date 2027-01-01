@@ -317,6 +317,111 @@ impl Tool for WebDownloadTool {
     }
 }
 
+pub struct HttpRequestTool;
+
+#[async_trait::async_trait]
+impl Tool for HttpRequestTool {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "http_request".into(),
+            description: "Make an HTTP request for API debugging. Supports method, headers, JSON or text body, timeout, and returns status/headers/body (text).".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "http(s) URL"},
+                    "method": {"type": "string", "description": "HTTP method (default GET)"},
+                    "headers": {"type": "object", "description": "Request headers as key/value strings"},
+                    "json": {"description": "JSON body (sets Content-Type to application/json unless overridden)"},
+                    "body": {"type": "string", "description": "Raw text body (ignored if json is provided)"},
+                    "timeout_secs": {"type": "integer", "description": "Timeout seconds (default 20, max 120)"},
+                    "max_chars": {"type": "integer", "description": "Max response body chars (default 12000, max 40000)"}
+                },
+                "required": ["url"]
+            }),
+        }
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolContext) -> ToolResult {
+        let Some(url) = arg_str(args, "url") else {
+            return ToolResult::err("missing url");
+        };
+        let url = url.trim();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return ToolResult::err("url must start with http:// or https://");
+        }
+        let method = arg_str(args, "method").unwrap_or_else(|| "GET".to_string());
+        let method = method.trim().to_uppercase();
+        let allowed = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+        if !allowed.contains(&method.as_str()) {
+            return ToolResult::err(format!("unsupported method: {method}"));
+        }
+        let timeout_secs = args
+            .get("timeout_secs")
+            .and_then(Value::as_u64)
+            .unwrap_or(20)
+            .clamp(1, 120);
+        let max_chars = args
+            .get("max_chars")
+            .and_then(Value::as_u64)
+            .unwrap_or(12000)
+            .clamp(1000, 40000) as usize;
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(timeout_secs))
+            .user_agent("Mozilla/5.0 (X11; Linux x86_64) Rambo/0.1")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        let mut req = client.request(method.parse().unwrap_or(reqwest::Method::GET), url);
+
+        if let Some(json_body) = args.get("json") {
+            if !json_body.is_null() {
+                req = req.json(json_body);
+            }
+        } else if let Some(body) = arg_str(args, "body") {
+            req = req.body(body);
+        }
+
+        if let Some(headers) = args.get("headers").and_then(Value::as_object) {
+            for (k, v) in headers {
+                let val = match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                req = req.header(k.as_str(), val);
+            }
+        }
+
+        match req.send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                let final_url = resp.url().to_string();
+                let mut headers_out = String::new();
+                for (name, value) in resp.headers().iter() {
+                    let v = value.to_str().unwrap_or("<binary>");
+                    headers_out.push_str(&format!("{}: {}\n", name.as_str(), v));
+                }
+                let body = match resp.text().await {
+                    Ok(t) => t,
+                    Err(e) => return ToolResult::err(format!("read body failed: {e}")),
+                };
+                let mut body_out = body;
+                let mut truncated = false;
+                if body_out.chars().count() > max_chars {
+                    body_out = body_out.chars().take(max_chars).collect();
+                    truncated = true;
+                }
+                let mut out = format!("HTTP {}\nURL: {}\n\n--- headers ---\n{}", status, final_url, headers_out);
+                out.push_str("\n--- body ---\n");
+                out.push_str(&body_out);
+                if truncated {
+                    out.push_str(&format!("\n… truncated at {max_chars} chars"));
+                }
+                ToolResult::ok(out)
+            }
+            Err(e) => ToolResult::err(format!("request failed: {e}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

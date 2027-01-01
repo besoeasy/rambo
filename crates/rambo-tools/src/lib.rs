@@ -92,6 +92,7 @@ pub fn web_tools() -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(web::WebFetchTool),
         Arc::new(web::WebDownloadTool),
+        Arc::new(web::HttpRequestTool),
         Arc::new(web::WebSearchTool),
     ]
 }
