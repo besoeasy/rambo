@@ -1,36 +1,109 @@
 #!/usr/bin/env python3
-"""Rambo JSON-RPC plugin example: registers hello/greet."""
-import json, sys
+"""Rambo "hello" plugin example (JSON-RPC 2.0 over stdio, one request per line)."""
 
-TOOLS = [{
-    "name": "greet",
-    "description": "Greet someone by name (example plugin tool).",
-    "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
-}]
+from __future__ import annotations
 
-def reply(i, result=None, error=None):
-    m = {"jsonrpc": "2.0", "id": i}
-    if error is not None:
-        m["error"] = {"code": -1, "message": str(error)}
-    else:
-        m["result"] = result
-    print(json.dumps(m), flush=True)
+import json
+import sys
+from typing import Any
 
-for line in sys.stdin:
-    try:
-        m = json.loads(line)
-    except Exception:
-        continue
-    i, meth, params = m.get("id"), m.get("method"), m.get("params") or {}
-    if meth == "initialize":
-        reply(i, {"protocol": 1, "name": "hello"})
-    elif meth == "tools/list":
-        reply(i, {"tools": TOOLS})
-    elif meth == "tools/call":
-        if params.get("name") == "greet":
-            name = params.get("arguments", {}).get("name", "world")
-            reply(i, {"content": f"Hello, {name}! (from the hello plugin)"})
-        else:
-            reply(i, error=f"unknown tool {params.get('name')}")
-    else:
-        reply(i, {})
+PROTOCOL = 1
+NAME = "hello"
+VERSION = "0.1.0"
+
+TOOLS = [
+    {
+        "name": "greet",
+        "description": "Greet someone by name.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Name to greet."}
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    }
+]
+
+
+def _send(msg: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def _result(req_id: Any, result: Any) -> None:
+    _send({"jsonrpc": "2.0", "id": req_id, "result": result})
+
+
+def _error(req_id: Any, code: int, message: str) -> None:
+    _send({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}})
+
+
+def _tool_ok(text: str) -> dict[str, Any]:
+    return {"content": text, "isError": False}
+
+
+def _tool_err(text: str) -> dict[str, Any]:
+    return {"content": text, "isError": True}
+
+
+def handle(method: str, params: dict[str, Any]) -> Any:
+    if method == "initialize":
+        return {"protocol": PROTOCOL, "name": NAME, "version": VERSION}
+
+    if method == "tools/list":
+        return {"tools": TOOLS}
+
+    if method == "tools/call":
+        name = params.get("name")
+        args = params.get("arguments") or {}
+        if not isinstance(args, dict):
+            return _tool_err("arguments must be an object")
+        if name == "greet":
+            who = args.get("name")
+            if not isinstance(who, str) or not who.strip():
+                return _tool_err("`name` must be a non-empty string")
+            return _tool_ok(f"Hello, {who.strip()}! (from the hello plugin)")
+        return _tool_err(f"unknown tool: {name!r}")
+
+    raise KeyError(method)
+
+
+def main() -> None:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            # No reliable id to reply to; ignore malformed input.
+            continue
+        if not isinstance(msg, dict):
+            continue
+
+        req_id = msg.get("id")
+        method = msg.get("method")
+        params = msg.get("params") or {}
+
+        # Notification: no id means no response.
+        if req_id is None:
+            continue
+        if not isinstance(method, str):
+            _error(req_id, -32600, "invalid request: method must be a string")
+            continue
+        if not isinstance(params, dict):
+            _error(req_id, -32602, "invalid params: params must be an object")
+            continue
+
+        try:
+            _result(req_id, handle(method, params))
+        except KeyError:
+            _error(req_id, -32601, f"method not found: {method}")
+        except Exception as exc:
+            _error(req_id, -32000, f"internal error: {exc}")
+
+
+if __name__ == "__main__":
+    main()
