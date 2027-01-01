@@ -1,9 +1,10 @@
 use crate::util::*;
 use crate::resolve;
 use globset::Glob;
+use ignore::WalkBuilder;
 use rambo_agent::{Tool, ToolContext, ToolResult};
 use rambo_ai::ToolDef;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -226,13 +227,18 @@ impl Tool for GrepTool {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "grep".into(),
-            description: "Search file contents with a regex. Returns path:line:text.".into(),
+            description: "Search file contents. Returns path:line:text matches (or matching file paths with files_only).".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "pattern": {"type": "string"},
                     "path": {"type": "string", "description": "File or directory (default: workspace)"},
-                    "include": {"type": "string", "description": "Optional glob filter e.g. *.rs"}
+                    "include": {"type": "string", "description": "Optional glob filter e.g. *.rs"},
+                    "literal": {"type": "boolean", "description": "Treat pattern as literal text (default false)"},
+                    "case_insensitive": {"type": "boolean", "description": "Case-insensitive match (default false)"},
+                    "context": {"type": "integer", "description": "Context lines before/after each match (default 0)"},
+                    "limit": {"type": "integer", "description": "Max matches/files returned (default 200)"},
+                    "files_only": {"type": "boolean", "description": "Return only matching file paths (default false)"}
                 },
                 "required": ["pattern"]
             }),
@@ -243,47 +249,120 @@ impl Tool for GrepTool {
         let Some(pattern) = arg_str(args, "pattern") else {
             return ToolResult::err("missing pattern");
         };
-        let re = match Regex::new(&pattern) {
+        let literal = args.get("literal").and_then(Value::as_bool).unwrap_or(false);
+        let case_insensitive = args
+            .get("case_insensitive")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let context = args
+            .get("context")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(20) as usize;
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(200)
+            .clamp(1, 2000) as usize;
+        let files_only = args.get("files_only").and_then(Value::as_bool).unwrap_or(false);
+
+        let pat = if literal { regex::escape(&pattern) } else { pattern.clone() };
+        let re = match RegexBuilder::new(&pat).case_insensitive(case_insensitive).build() {
             Ok(r) => r,
             Err(e) => return ToolResult::err(format!("bad regex: {e}")),
         };
+
         let root = resolve(&ctx.cwd, args.get("path").and_then(Value::as_str).unwrap_or("."));
-        let include = arg_str(args, "include").and_then(|g| Glob::new(&g).ok());
+        let include = arg_str(args, "include").and_then(|g| Glob::new(&g).ok().map(|g| g.compile_matcher()));
+
         let mut out = String::new();
-        let mut hits = 0;
-        for entry in WalkDir::new(&root).into_iter().filter_entry(|e| {
-            !e.file_type().is_dir() || !skip_dir(&e.file_name().to_string_lossy())
-        }) {
-            let Ok(entry) = entry else { continue };
-            if !entry.file_type().is_file() {
-                continue;
-            }
+        let mut hits: usize = 0;
+
+        let scan_file = |path: &Path, out: &mut String, hits: &mut usize| {
             if let Some(g) = &include {
-                if !g.compile_matcher().is_match(entry.path()) {
-                    continue;
+                if !g.is_match(path) {
+                    return;
                 }
             }
-            let Ok(bytes) = fs::read(entry.path()) else { continue };
+            let Ok(bytes) = fs::read(path) else { return };
             if bytes.len() > 2_000_000 {
-                continue;
+                return;
+            }
+            // Skip likely binary files.
+            if bytes.iter().take(8192).any(|b| *b == 0) {
+                return;
             }
             let text = String::from_utf8_lossy(&bytes);
-            for (i, line) in text.lines().enumerate() {
-                if re.is_match(line) {
-                    out.push_str(&format!("{}:{}:{}\n", entry.path().display(), i + 1, line));
-                    hits += 1;
-                    if hits >= 200 {
-                        break;
+            let lines: Vec<&str> = text.lines().collect();
+
+            if files_only {
+                if lines.iter().any(|l| re.is_match(l)) {
+                    out.push_str(&format!("{}\n", path.display()));
+                    *hits += 1;
+                }
+                return;
+            }
+
+            let mut last_end: usize = 0;
+            let mut first_group = true;
+            for (i, line) in lines.iter().enumerate() {
+                if !re.is_match(line) {
+                    continue;
+                }
+                let start = i.saturating_sub(context);
+                let end = (i + context + 1).min(lines.len());
+                if !first_group && start > last_end {
+                    out.push_str("--\n");
+                }
+                let from = if start < last_end { last_end } else { start };
+                for j in from..end {
+                    if j == i {
+                        out.push_str(&format!("{}:{}:{}\n", path.display(), j + 1, lines[j]));
+                    } else {
+                        out.push_str(&format!("{}-{}-{}\n", path.display(), j + 1, lines[j]));
                     }
                 }
+                last_end = end;
+                first_group = false;
+                *hits += 1;
+                if *hits >= limit {
+                    return;
+                }
             }
-            if hits >= 200 {
-                out.push_str("… limit 200 matches\n");
-                break;
+        };
+
+        if root.is_file() {
+            scan_file(&root, &mut out, &mut hits);
+        } else {
+            let walker = WalkBuilder::new(&root)
+                .hidden(false)
+                .git_ignore(true)
+                .git_global(true)
+                .git_exclude(true)
+                .follow_links(false)
+                .filter_entry(|e| {
+                    !e.file_type().is_some_and(|t| t.is_dir())
+                        || !skip_dir(&e.file_name().to_string_lossy())
+                })
+                .build();
+            for entry in walker {
+                let Ok(entry) = entry else { continue };
+                let Some(ft) = entry.file_type() else { continue };
+                if !ft.is_file() {
+                    continue;
+                }
+                scan_file(entry.path(), &mut out, &mut hits);
+                if hits >= limit {
+                    out.push_str(&format!("… limit {limit} matches\n"));
+                    break;
+                }
             }
         }
+
         if hits == 0 {
             out.push_str("No matches.");
+        } else if hits >= limit && !out.contains("… limit") {
+            out.push_str(&format!("… limit {limit} matches\n"));
         }
         ToolResult::ok(truncate(&out, MAX_OUTPUT_BYTES))
     }
